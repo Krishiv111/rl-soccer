@@ -60,13 +60,12 @@ class EpsilonGreedyAgent:
 
         if dart < self.epsilon:
             action = self.rng.integers(self.n_arms)
+        else:
+            top = self.q.max()
+            best = np.flatnonzero(self.q == top)
+            action = self.rng.choice(best)
 
-
-        
-        
-
-        
-        raise NotImplementedError
+        return int(action)
 
     def update(self, action: int, reward: float) -> None:
         """Fold one observed reward for `action` into q[action] and counts[action].
