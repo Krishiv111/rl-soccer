@@ -1,32 +1,58 @@
 # Did they really learn to pass?
 
-Self-play soccer: learn RL by building it, then test hard whether the teamwork is real.
-Plan and rules: `../rl-soccer-plan.md` and `../rl-soccer-handoff.md`.
+Soccer agents that learn by self-play, and a hard test of whether their teamwork is real.
 
-## Who writes what
+Agents are trained with PPO in a small, fast, top-down 2D soccer simulator, starting at
+1v1 and moving to 2v2. A high win rate doesn't prove the agents pass to each other. A
+lucky bounce can look like a pass, and a policy can beat its training partners while
+losing to anything new. So half of this project is evaluation:
 
-| Yours (no AI code) | AI's |
-|---|---|
-| `rl/` (bandit, REINFORCE, baseline, GAE, PPO), `reward.py`, `selfplay.py`, `evals/metrics.py` | environments and sim, experiments, plots, logging, tests |
+- teamwork metrics that chance can't fake, checked against hand-built replays
+- exploiter agents trained to find a team's weaknesses
+- held-out opponents that are never used to choose a model
+- several seeds per comparison, confidence intervals, and failed runs reported
 
-AI files carry a note saying so at the top. Your files start as stubs that raise `NotImplementedError`.
+The RL is built from scratch, one piece at a time: bandits, REINFORCE, actor-critic,
+GAE, PPO, then self-play.
 
-## Run
+## Status
+
+- [x] Epsilon-greedy bandit on the 10-armed testbed
+- [ ] REINFORCE
+- [ ] Actor-critic (value baseline)
+- [ ] GAE
+- [ ] PPO
+- [ ] Soccer simulator; PPO beats a scripted player 1v1
+- [ ] Self-play against the latest copy and against a league of past versions
+- [ ] 2v2: shared team reward vs individual reward
+- [ ] Teamwork metrics, exploiters and held-out evaluation
+- [ ] Replay viewer and write-up
+
+## Quick start
+
+Python 3.9+.
 
 ```bash
-python -m pytest                    # everything
-python -m pytest -m "not slow"      # skip the slow behavior tests
-python -m experiments.bandit_testbed
+pip install numpy matplotlib pytest
+python -m pytest                       # all tests
+python -m pytest -m "not slow"         # skip the slower behavior tests
+python -m experiments.bandit_testbed   # reproduce Sutton & Barto figure 2.2
 ```
 
-Results go to `results/` (git-ignored) with the seed and commit recorded.
+Each experiment writes a plot and a `summary.json` with its settings, seed and git
+commit to `results/` (not tracked by git).
 
 ## Layout
 
 ```
-rl/bandit.py                  YOURS: epsilon-greedy agent (Mon)
-envs/testbed.py               10-armed testbed (S&B 2.3)
-experiments/bandit_testbed.py runs agents on the testbed, saves plot + summary
-tests/                        test_bandit.py fails until rl/bandit.py is done
-LOG.md                        predictions before each run, results after
+rl/            learning algorithms (rl/bandit.py: epsilon-greedy agent)
+envs/          environments (envs/testbed.py: k-armed Gaussian bandit)
+experiments/   one script per experiment
+tests/         unit and behavior tests
+LOG.md         predictions before each run, results after
 ```
+
+## Reproducibility
+
+Every environment and agent owns a random generator built from its seed, so a run
+can be repeated exactly. When two settings are compared they face the same seeds.

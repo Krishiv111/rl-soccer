@@ -1,10 +1,10 @@
-"""Failing tests for YOUR epsilon-greedy agent (rl/bandit.py).
+"""Tests for the epsilon-greedy agent (rl/bandit.py).
 
     python -m pytest tests/test_bandit.py -x
     python -m pytest tests/test_bandit.py -x -m "not slow"     # skip the ~10 s testbed run
 
-They are in order. Get section 1 green, then 2, and so on. Section 5 is the payoff:
-it checks the agent actually learns, and it answers today's question, why explore?
+Sections build on each other: starting state, updates, action selection, seeding,
+and finally behavior, which checks that the agent learns and shows why it must explore.
 
 Numbers in parentheses like (S&B 2.4) point at Sutton & Barto, chapter 2.
 """
@@ -78,8 +78,8 @@ def test_constant_step_size():
 
 def test_constant_step_size_follows_a_change_the_sample_average_misses():
     """An arm pays 0 for 200 pulls, then 10. A constant step size tracks the change;
-    the sample average is still anchored to the old rewards. Remember this one in
-    week 2: in self-play your opponent keeps changing, so old evidence goes stale."""
+    the sample average is still anchored to the old rewards. This matters for
+    self-play, where the opponent keeps changing and old evidence goes stale."""
     averager = EpsilonGreedyAgent(n_arms=1, epsilon=0.0, seed=0)
     tracker = EpsilonGreedyAgent(n_arms=1, epsilon=0.0, step_size=0.1, seed=0)
     for r in [0.0] * 200 + [10.0] * 50:

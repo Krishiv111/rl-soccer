@@ -1,4 +1,4 @@
-"""The k-armed testbed from Sutton & Barto, section 2.3.  (AI-written environment.)
+"""The k-armed testbed from Sutton & Barto, section 2.3.
 
 Each arm a has a true mean reward q*(a). By default the means are drawn once from
 N(0, 1); each pull of arm a returns a reward drawn from N(q*(a), reward_std**2).

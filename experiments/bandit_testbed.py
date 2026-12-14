@@ -1,4 +1,4 @@
-"""Run your EpsilonGreedyAgent on the 10-armed testbed (S&B figures 2.2 and 2.3).
+"""Run EpsilonGreedyAgent on the 10-armed testbed (S&B figures 2.2 and 2.3).
 
 Write your prediction in LOG.md BEFORE running. Then:
 

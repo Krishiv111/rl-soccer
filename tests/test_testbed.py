@@ -1,4 +1,4 @@
-"""Tests for the testbed environment (AI-written). These should already pass."""
+"""Tests for the k-armed testbed environment."""
 import numpy as np
 import pytest
 
