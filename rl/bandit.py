@@ -75,4 +75,8 @@ class EpsilonGreedyAgent:
         step_size is alpha: q[action] is the recency-weighted average of S&B 2.5.
         Either way, counts[action] goes up by one.
         """
-        raise NotImplementedError
+        # Count first: the sample average's step is 1/n, and n includes this reward.
+        self.counts[action] += 1
+        step = 1.0 / self.counts[action] if self.step_size is None else self.step_size
+        # NewEstimate = OldEstimate + StepSize * (Target - OldEstimate)   (S&B 2.4)
+        self.q[action] += step * (reward - self.q[action])
