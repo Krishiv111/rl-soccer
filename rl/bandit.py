@@ -1,10 +1,6 @@
-"""Epsilon-greedy agent for the k-armed bandit.   >>> YOU WRITE THIS FILE <<<
+"""Epsilon-greedy agent for the k-armed bandit (Sutton & Barto, ch. 2, sections 2.1-2.6).
 
-Read first: Sutton & Barto, ch. 2, sections 2.1-2.6.
-Tests:      python -m pytest tests/test_bandit.py -x
-            (-x stops at the first failure; the tests are ordered, so go top to bottom)
-
-When you're done you should be able to answer: why explore at all?
+Tests: python -m pytest tests/test_bandit.py
 """
 from __future__ import annotations
 
@@ -26,9 +22,9 @@ class EpsilonGreedyAgent:
         q:      float array, shape (n_arms,). The current estimate for each arm.
         counts: int array, shape (n_arms,). How many updates each arm has had.
 
-    Project rule: every bit of randomness comes from the agent's own generator built
-    from `seed`, never from the global np.random. Two agents with the same seed must
-    make the same choices, even when their calls are interleaved.
+    Randomness: every random draw comes from the agent's own generator built from
+    `seed`, never from the global np.random. Two agents with the same seed make the
+    same choices, even when their calls are interleaved.
     """
 
     def __init__(
@@ -39,7 +35,19 @@ class EpsilonGreedyAgent:
         step_size: float | None = None,
         seed: int | None = None,
     ) -> None:
-        raise NotImplementedError
+        if n_arms < 1:
+            raise ValueError(f"n_arms must be >= 1, got {n_arms}")
+        if not 0.0 <= epsilon <= 1.0:
+            raise ValueError(f"epsilon must be in [0, 1], got {epsilon}")
+        if step_size is not None and not 0.0 < step_size <= 1.0:
+            raise ValueError(f"step_size must be in (0, 1], got {step_size}")
+
+        self.n_arms = n_arms
+        self.epsilon = epsilon
+        self.step_size = step_size
+        self.rng = np.random.default_rng(seed)
+        self.q = np.full(n_arms, initial_value, dtype=float)
+        self.counts = np.zeros(n_arms, dtype=int)
 
     def select_action(self) -> int:
         """Return an arm index in [0, n_arms).
@@ -48,6 +56,16 @@ class EpsilonGreedyAgent:
         probability. Otherwise act greedily: pick an arm with the highest q.
         Does not change q or counts.
         """
+        dart = self.rng.random()
+
+        if dart < self.epsilon:
+            action = self.rng.integers(self.n_arms)
+
+
+        
+        
+
+        
         raise NotImplementedError
 
     def update(self, action: int, reward: float) -> None:
