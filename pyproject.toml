@@ -2,8 +2,14 @@
 name = "rl-soccer"
 version = "0.0.0"
 description = "Self-play soccer: learn RL by building it, then test whether the teamwork is real."
-requires-python = ">=3.9"
+requires-python = ">=3.12"
 dependencies = ["numpy", "matplotlib"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
