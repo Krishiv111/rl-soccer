@@ -16,19 +16,15 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import time
 from dataclasses import asdict, dataclass
-from datetime import datetime
-from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
 from envs.testbed import GaussianBandit
+from experiments.common import ROOT, git_state, new_results_dir
 from rl.bandit import EpsilonGreedyAgent
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 @dataclass(frozen=True)
@@ -107,14 +103,6 @@ def run_testbed(config: AgentConfig, n_runs: int, n_steps: int, n_arms: int = 10
     return reward_sum / n_runs, optimal_sum / n_runs
 
 
-def git_state() -> dict:
-    def git(*args):
-        out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
-        return out.stdout.strip() if out.returncode == 0 else None
-
-    return {"commit": git("rev-parse", "HEAD") or "no commits yet", "dirty": bool(git("status", "--porcelain"))}
-
-
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--agent", type=AgentConfig.parse, action="append", dest="agents",
@@ -132,8 +120,7 @@ def main(argv=None) -> None:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    out_dir = ROOT / "results" / "bandit" / datetime.now().strftime("%Y%m%d-%H%M%S")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = new_results_dir("bandit")
 
     fig, (ax_r, ax_o) = plt.subplots(2, 1, figsize=(8, 7), sharex=True)
     summary = []
