@@ -26,3 +26,17 @@ After each reading: the problem, the fix, what you still don't understand.
 
 ### Why explore at all?
 - Because a favorite is not known, it's guessed. An agent that has only tried chocolate could say chocolate is its favorite, but it has never tried the other flavors. Exploring is how it checks the guess. The cost is that every random try might be a worse action, which is why epsilon stays small.
+
+## Tue Dec 15: REINFORCE
+
+### Reading: Sutton & Barto 13.1-13.3
+- Problem:
+- Fix:
+- Still don't understand:
+
+### Run: `uv run python -m experiments.short_corridor` (alpha 2^-12, 2^-13, 2^-14)
+- Prediction:
+- Result:
+
+### Why does the gradient use log-probability?
+-

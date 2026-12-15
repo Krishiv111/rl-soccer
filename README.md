@@ -30,13 +30,14 @@ GAE, PPO, then self-play.
 
 ## Quick start
 
-Python 3.9+.
+Uses [uv](https://docs.astral.sh/uv/), which installs Python 3.12 and the dependencies.
 
 ```bash
-pip install numpy matplotlib pytest
-python -m pytest                       # all tests
-python -m pytest -m "not slow"         # skip the slower behavior tests
-python -m experiments.bandit_testbed   # reproduce Sutton & Barto figure 2.2
+uv sync                                         # create .venv
+uv run pytest                                   # all tests
+uv run pytest -m "not slow"                     # skip the slower behavior tests
+uv run python -m experiments.bandit_testbed     # Sutton & Barto figure 2.2
+uv run python -m experiments.short_corridor     # Sutton & Barto figure 13.1
 ```
 
 Each experiment writes a plot and a `summary.json` with its settings, seed and git
@@ -45,8 +46,8 @@ commit to `results/` (not tracked by git).
 ## Layout
 
 ```
-rl/            learning algorithms (rl/bandit.py: epsilon-greedy agent)
-envs/          environments (envs/testbed.py: k-armed Gaussian bandit)
+rl/            learning algorithms: epsilon-greedy bandit, REINFORCE
+envs/          environments: k-armed Gaussian bandit, short corridor
 experiments/   one script per experiment
 tests/         unit and behavior tests
 LOG.md         predictions before each run, results after
