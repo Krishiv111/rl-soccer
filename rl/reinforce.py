@@ -22,7 +22,9 @@ def softmax(prefs: np.ndarray) -> np.ndarray:
     preference must not change the result, and large preferences (like 1000) must
     not overflow to inf or nan.
     """
-    raise NotImplementedError
+    shifted = prefs - prefs.max()  # biggest becomes 0, so exp can't overflow
+    exps = np.exp(shifted)         # e^x for every entry at once, no loop
+    return exps / exps.sum()       # divide by the total so they add up to 1
 
 
 def discounted_returns(rewards: Sequence[float], gamma: float) -> np.ndarray:
