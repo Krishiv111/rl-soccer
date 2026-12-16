@@ -33,7 +33,12 @@ def discounted_returns(rewards: Sequence[float], gamma: float) -> np.ndarray:
 
     Returns a float array the same length as `rewards`.
     """
-    raise NotImplementedError
+    returns = np.zeros(len(rewards))
+    total = 0.0
+    for t in reversed(range(len(rewards))):  # last step first: its G is just its reward
+        total = rewards[t] + gamma * total    # G_t = r_t + gamma * G_(t+1)
+        returns[t] = total
+    return returns
 
 
 class REINFORCEAgent:
