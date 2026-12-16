@@ -113,4 +113,10 @@ class REINFORCEAgent:
         for a small step size the two barely differ, and batched methods like PPO
         work the way we do here.
         """
-        raise NotImplementedError
+        rewards = [reward for _, _, reward in episode]
+        returns = discounted_returns(rewards, gamma=1.0)
+        delta = np.zeros_like(self.theta)
+        for (obs, action, _), g in zip(episode, returns):
+            # theta isn't touched inside the loop, so every gradient uses the policy that played
+            delta += self.step_size * g * self.grad_log_prob(obs, action)
+        self.theta += delta
