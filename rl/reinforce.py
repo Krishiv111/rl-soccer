@@ -67,15 +67,27 @@ class REINFORCEAgent:
         init_prefs: Sequence[float] | None = None,
         seed: int | None = None,
     ) -> None:
-        raise NotImplementedError
+        if n_obs < 1 or n_actions < 1:
+            raise ValueError(f"need at least one observation and one action, got {n_obs}, {n_actions}")
+        if step_size <= 0:
+            raise ValueError(f"step_size must be positive, got {step_size}")
+        self.n_obs = n_obs
+        self.n_actions = n_actions
+        self.step_size = step_size
+        self.rng = np.random.default_rng(seed)  # this agent's own dice, like the bandit
+        self.theta = np.zeros((n_obs, n_actions))
+        if init_prefs is not None:
+            if len(init_prefs) != n_actions:
+                raise ValueError(f"init_prefs needs {n_actions} entries, got {len(init_prefs)}")
+            self.theta[:] = init_prefs  # broadcasting copies it into every row
 
     def probs(self, obs: int) -> np.ndarray:
         """pi(. | obs): the probability of each action, shape (n_actions,)."""
-        raise NotImplementedError
+        return softmax(self.theta[obs])
 
     def select_action(self, obs: int) -> int:
         """Sample an action from pi(. | obs). Not the most likely one: a sample."""
-        raise NotImplementedError
+        return int(self.rng.choice(self.n_actions, p=self.probs(obs)))
 
     def grad_log_prob(self, obs: int, action: int) -> np.ndarray:
         """The gradient of ln pi(action | obs) with respect to theta.
