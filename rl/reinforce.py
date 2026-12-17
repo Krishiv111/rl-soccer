@@ -22,9 +22,9 @@ def softmax(prefs: np.ndarray) -> np.ndarray:
     preference must not change the result, and large preferences (like 1000) must
     not overflow to inf or nan.
     """
-    shifted = prefs - prefs.max()  # biggest becomes 0, so exp can't overflow
-    exps = np.exp(shifted)         # e^x for every entry at once, no loop
-    return exps / exps.sum()       # divide by the total so they add up to 1
+    shift = prefs - prefs.max()
+    exps = np.e ** shift
+    return exps / exps.sum()
 
 
 def discounted_returns(rewards: Sequence[float], gamma: float) -> np.ndarray:
@@ -33,11 +33,11 @@ def discounted_returns(rewards: Sequence[float], gamma: float) -> np.ndarray:
 
     Returns a float array the same length as `rewards`.
     """
-    returns = np.zeros(len(rewards))
-    total = 0.0
-    for t in reversed(range(len(rewards))):  # last step first: its G is just its reward
-        total = rewards[t] + gamma * total    # G_t = r_t + gamma * G_(t+1)
-        returns[t] = total
+    returns = np.zeros(len(rewards))          # empty slots to fill in
+    total = 0.0                               # G after the end is 0
+    for t in reversed(range(len(rewards))):   # last step first
+        total = rewards[t] + gamma * total    # reward at t + gamma × total
+        returns[t] = total                    # save it in slot t
     return returns
 
 
@@ -67,27 +67,15 @@ class REINFORCEAgent:
         init_prefs: Sequence[float] | None = None,
         seed: int | None = None,
     ) -> None:
-        if n_obs < 1 or n_actions < 1:
-            raise ValueError(f"need at least one observation and one action, got {n_obs}, {n_actions}")
-        if step_size <= 0:
-            raise ValueError(f"step_size must be positive, got {step_size}")
-        self.n_obs = n_obs
-        self.n_actions = n_actions
-        self.step_size = step_size
-        self.rng = np.random.default_rng(seed)  # this agent's own dice, like the bandit
-        self.theta = np.zeros((n_obs, n_actions))
-        if init_prefs is not None:
-            if len(init_prefs) != n_actions:
-                raise ValueError(f"init_prefs needs {n_actions} entries, got {len(init_prefs)}")
-            self.theta[:] = init_prefs  # broadcasting copies it into every row
+        raise NotImplementedError
 
     def probs(self, obs: int) -> np.ndarray:
         """pi(. | obs): the probability of each action, shape (n_actions,)."""
-        return softmax(self.theta[obs])
+        raise NotImplementedError
 
     def select_action(self, obs: int) -> int:
         """Sample an action from pi(. | obs). Not the most likely one: a sample."""
-        return int(self.rng.choice(self.n_actions, p=self.probs(obs)))
+        raise NotImplementedError
 
     def grad_log_prob(self, obs: int, action: int) -> np.ndarray:
         """The gradient of ln pi(action | obs) with respect to theta.
@@ -96,11 +84,7 @@ class REINFORCEAgent:
         (S&B eq. 13.9 gives the linear-features version; a table is the special case
         where each feature is "this observation and this action").
         """
-        grad = np.zeros_like(self.theta)  # other observations' rows don't affect this pi
-        did = np.zeros(self.n_actions)
-        did[action] = 1.0                 # what you did: a one-hot
-        grad[obs] = did - self.probs(obs) # minus what you expected to do
-        return grad
+        raise NotImplementedError
 
     def update(self, episode: Sequence[Step]) -> None:
         """One REINFORCE update from a finished episode (S&B 13.3, the boxed algorithm).
@@ -113,10 +97,4 @@ class REINFORCEAgent:
         for a small step size the two barely differ, and batched methods like PPO
         work the way we do here.
         """
-        rewards = [reward for _, _, reward in episode]
-        returns = discounted_returns(rewards, gamma=1.0)
-        delta = np.zeros_like(self.theta)
-        for (obs, action, _), g in zip(episode, returns):
-            # theta isn't touched inside the loop, so every gradient uses the policy that played
-            delta += self.step_size * g * self.grad_log_prob(obs, action)
-        self.theta += delta
+        raise NotImplementedError
