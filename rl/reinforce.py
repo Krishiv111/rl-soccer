@@ -67,11 +67,17 @@ class REINFORCEAgent:
         init_prefs: Sequence[float] | None = None,
         seed: int | None = None,
     ) -> None:
-        raise NotImplementedError
+        self.n_obs = n_obs
+        self.n_actions = n_actions
+        self.step_size = step_size
+        self.rng = np.random.default_rng(seed)       # the agent's own dice
+        self.theta = np.zeros((n_obs, n_actions))    # rows = obs, columns = actions
+        if init_prefs is not None:
+            self.theta[:] = init_prefs               # copy into every row
 
     def probs(self, obs: int) -> np.ndarray:
         """pi(. | obs): the probability of each action, shape (n_actions,)."""
-        raise NotImplementedError
+        return softmax(self.theta[obs])              # grab row obs, turn it into chances
 
     def select_action(self, obs: int) -> int:
         """Sample an action from pi(. | obs). Not the most likely one: a sample."""
