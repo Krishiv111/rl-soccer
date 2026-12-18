@@ -107,4 +107,9 @@ class REINFORCEAgent:
         for a small step size the two barely differ, and batched methods like PPO
         work the way we do here.
         """
-        raise NotImplementedError
+        rewards = [reward for _, _, reward in episode]          # the replay's scoreboard
+        returns = discounted_returns(rewards, gamma=1.0)        # G_t for every step
+        delta = np.zeros_like(self.theta)                       # running total of nudges
+        for (obs, action, _), g in zip(episode, returns):       # every step with its G
+            delta += self.step_size * g * self.grad_log_prob(obs, action)  # step_size × G × push
+        self.theta += delta                                     # change theta once, after the game
