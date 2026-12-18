@@ -81,7 +81,7 @@ class REINFORCEAgent:
 
     def select_action(self, obs: int) -> int:
         """Sample an action from pi(. | obs). Not the most likely one: a sample."""
-        raise NotImplementedError
+        return int(self.rng.choice(self.n_actions, p=self.probs(obs)))
 
     def grad_log_prob(self, obs: int, action: int) -> np.ndarray:
         """The gradient of ln pi(action | obs) with respect to theta.
@@ -90,6 +90,7 @@ class REINFORCEAgent:
         (S&B eq. 13.9 gives the linear-features version; a table is the special case
         where each feature is "this observation and this action").
         """
+        
         raise NotImplementedError
 
     def update(self, episode: Sequence[Step]) -> None:
