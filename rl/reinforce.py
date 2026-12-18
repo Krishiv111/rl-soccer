@@ -90,8 +90,11 @@ class REINFORCEAgent:
         (S&B eq. 13.9 gives the linear-features version; a table is the special case
         where each feature is "this observation and this action").
         """
-        
-        raise NotImplementedError
+        grad = np.zeros_like(self.theta)        # one slot per dial in theta, all 0
+        did = np.zeros(self.n_actions)
+        did[action] = 1.0                       # what we did: a 1 in the pressed button's slot
+        grad[obs] = did - self.probs(obs)       # row obs: what we did minus what we expected
+        return grad                             # every other row stays 0
 
     def update(self, episode: Sequence[Step]) -> None:
         """One REINFORCE update from a finished episode (S&B 13.3, the boxed algorithm).
