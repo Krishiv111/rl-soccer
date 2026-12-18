@@ -141,7 +141,11 @@ class REINFORCEBaselineAgent(REINFORCEAgent):
         init_value: float = 0.0,
         seed: int | None = None,
     ) -> None:
-        raise NotImplementedError
+        # the actor: run REINFORCEAgent's own setup (theta table + the agent's dice)
+        super().__init__(n_obs, n_actions, step_size, init_prefs=init_prefs, seed=seed)
+        # the critic: how fast the bar moves, and the bar itself (one "usual G" per obs)
+        self.baseline_step_size = baseline_step_size
+        self.v = np.full(n_obs, float(init_value))
 
     def update(self, episode: Sequence[Step]) -> None:
         """REINFORCE with baseline from a finished episode.
