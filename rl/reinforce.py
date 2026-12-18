@@ -113,3 +113,44 @@ class REINFORCEAgent:
         for (obs, action, _), g in zip(episode, returns):       # every step with its G
             delta += self.step_size * g * self.grad_log_prob(obs, action)  # step_size × G × push
         self.theta += delta                                     # change theta once, after the game
+
+
+class REINFORCEBaselineAgent(REINFORCEAgent):
+    """REINFORCE with a learned baseline (S&B 13.4): grade each move against what usually happens.
+
+    Everything REINFORCEAgent has (theta, probs, select_action, grad_log_prob) is inherited
+    unchanged. What's new is a critic `v`: one number per observation, the G the agent
+    usually gets from there. The update nudges by (G - v) instead of G, so a move followed
+    by a better-than-usual return gets pushed up, and a worse-than-usual one down.
+
+    Args (on top of REINFORCEAgent's):
+        baseline_step_size: how fast v moves toward each new G (like the bandit's step size).
+        init_value: the starting value of v for every observation. Default 0.
+
+    Public attributes:
+        v: float array, shape (n_obs,). The critic's guess of G for each observation.
+    """
+
+    def __init__(
+        self,
+        n_obs: int,
+        n_actions: int,
+        step_size: float,
+        baseline_step_size: float,
+        init_prefs: Sequence[float] | None = None,
+        init_value: float = 0.0,
+        seed: int | None = None,
+    ) -> None:
+        raise NotImplementedError
+
+    def update(self, episode: Sequence[Step]) -> None:
+        """REINFORCE with baseline from a finished episode.
+
+        1. G for every step, as before.
+        2. delta_t = G_t - v[obs_t]: better (+) or worse (-) than usual. Use v as it was
+           before this update for every step.
+        3. theta moves by step_size * delta_t * grad ln pi(A_t | S_t), summed and applied once.
+        4. Then the critic learns, one step at a time, in order:
+           v[obs_t] += baseline_step_size * (G_t - v[obs_t])   (the bandit's update)
+        """
+        raise NotImplementedError

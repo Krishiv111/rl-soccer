@@ -20,7 +20,7 @@ import numpy as np
 
 from envs.corridor import OPTIMAL_P_RIGHT, OPTIMAL_VALUE, RIGHT, ShortCorridor, corridor_value
 from experiments.common import ROOT, git_state, new_results_dir
-from rl.reinforce import REINFORCEAgent
+from rl.reinforce import REINFORCEAgent, REINFORCEBaselineAgent
 
 
 def run_episode(agent, env):
@@ -43,14 +43,19 @@ def prefs_for(p_right: float):
 
 
 def train_runs(step_size: float, n_episodes: int, n_runs: int, init_p_right: float = 0.05,
-               seed: int = 0, max_steps: int = 1000):
+               seed: int = 0, max_steps: int = 1000, baseline_step_size: float | None = None):
     """Train n_runs independent agents. Returns (returns, p_right), each shape
-    (n_runs, n_episodes): the total reward of each episode, and P(right) after its update."""
+    (n_runs, n_episodes): the total reward of each episode, and P(right) after its update.
+    With baseline_step_size, the agents are REINFORCE with a learned baseline (S&B 13.4)."""
     returns = np.zeros((n_runs, n_episodes))
     p_right = np.zeros((n_runs, n_episodes))
     for run, child in enumerate(np.random.SeedSequence(seed).spawn(n_runs)):
-        agent = REINFORCEAgent(1, 2, step_size, init_prefs=prefs_for(init_p_right),
-                               seed=int(child.generate_state(1)[0]))
+        agent_seed = int(child.generate_state(1)[0])
+        if baseline_step_size is None:
+            agent = REINFORCEAgent(1, 2, step_size, init_prefs=prefs_for(init_p_right), seed=agent_seed)
+        else:
+            agent = REINFORCEBaselineAgent(1, 2, step_size, baseline_step_size,
+                                           init_prefs=prefs_for(init_p_right), seed=agent_seed)
         env = ShortCorridor(max_steps=max_steps)
         for i in range(n_episodes):
             episode, _ = run_episode(agent, env)
