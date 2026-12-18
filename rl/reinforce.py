@@ -157,4 +157,16 @@ class REINFORCEBaselineAgent(REINFORCEAgent):
         4. Then the critic learns, one step at a time, in order:
            v[obs_t] += baseline_step_size * (G_t - v[obs_t])   (the bandit's update)
         """
-        raise NotImplementedError
+        rewards = [reward for _, _, reward in episode]
+        returns = discounted_returns(rewards, gamma=1.0)        # G_t for every step
+
+        # job 1: grade each move against the bar (as it was during the game), nudge theta once
+        delta = np.zeros_like(self.theta)
+        for (obs, action, _), g in zip(episode, returns):
+            check = g - self.v[obs]                             # better (+) or worse (-) than usual
+            delta += self.step_size * check * self.grad_log_prob(obs, action)
+        self.theta += delta
+
+        # job 2: move the bar toward what actually happened, one step at a time
+        for (obs, _, _), g in zip(episode, returns):
+            self.v[obs] += self.baseline_step_size * (g - self.v[obs])
