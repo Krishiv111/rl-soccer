@@ -374,3 +374,20 @@ def test_scripted_player_is_deterministic_and_beats_random_play():
     assert goals_against > 5 * max(goals_for, 1)
     bot = ScriptedPlayer()
     np.testing.assert_array_equal(bot.act(env, [1]), ScriptedPlayer().act(env, [1]))
+
+
+# ------------------------------------------------------------------------- replays
+@pytest.mark.slow
+def test_replay_records_one_game_and_draws_it(tmp_path):
+    from envs.soccer_render import record_episode, save_gif, save_strip
+
+    env = make_env("empty_goal", n_envs=3, seed=0)
+    bot = ScriptedPlayer()
+    ep = record_episode(env, lambda obs: bot.act(env, env.controlled), game=1)
+    assert ep["scoring_team"] == 0 and ep["frames"][-1]["goal"]
+    assert [f["t"] for f in ep["frames"]] == list(range(len(ep["frames"])))
+    assert env.auto_reset  # restored
+    save_strip(ep, tmp_path / "strip.png", n=4)
+    save_gif(ep, tmp_path / "replay.gif", every=4)
+    assert (tmp_path / "strip.png").stat().st_size > 1000
+    assert (tmp_path / "replay.gif").stat().st_size > 1000
