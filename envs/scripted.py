@@ -2,7 +2,8 @@
 
 Each step, for each player it drives:
 1. Aim: the kick direction is the heading closest to "ball -> centre of the goal it
-   attacks" that its fixed-size turns can reach (within half a turn of it).
+   attacks" that its fixed-size turns can reach (within half a turn of it). Near a
+   wall it may bank the ball off the wall instead, and it never shoots at its own goal.
 2. Chase: go to the spot just behind the ball along that direction. If it is beside or
    in front of the ball, it first goes around the ball's side so it doesn't push the
    ball back toward its own goal.
@@ -17,8 +18,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from envs.soccer import (BACK, FORWARD, HARD, LEFT, MEDIUM, NO_KICK, RIGHT, STAY, TURN_LEFT, TURN_NONE,
-                         TURN_RIGHT, SoccerEnv, _wrap, encode_action)
+from envs.soccer import (BACK, FORWARD, HARD, LEFT, MEDIUM, N_KICKS, N_TURNS, NO_KICK, RIGHT, STAY,
+                         TURN_LEFT, TURN_NONE, TURN_RIGHT, SoccerEnv, _wrap)
 
 
 def _inside(env: SoccerEnv, x, y):
@@ -26,6 +27,41 @@ def _inside(env: SoccerEnv, x, y):
     x, y = np.clip(x, -env._px, env._px), np.clip(y, -env._py, env._py)
     excess = np.maximum(np.abs(x) + np.abs(y) - env._pc, 0.0)
     return x - 0.5 * excess * np.sign(x), y - 0.5 * excess * np.sign(y)
+
+
+def _spot_fits(env: SoccerEnv, bx, by, cx, cy, spot, clear):
+    """Can it kick along (cx, cy) from just behind the ball? The spot, pulled inside the
+    field, must leave the ball in reach, in front, and not overlapping the player."""
+    sx, sy = _inside(env, bx - cx * spot, by - cy * spot)
+    gx, gy = bx - sx, by - sy                                # ball as seen from the spot
+    gd = np.sqrt(gx * gx + gy * gy)
+    return (gd >= clear - 0.05) & (gd <= env._reach - 0.05) & (gx * cx + gy * cy >= 0.3 * gd)
+
+
+def _search_kick_dir(env: SoccerEnv, th, bx, by, goal_x, aim, spot, clear):
+    """For M players (1-D arrays), try every heading their turns can reach. Score each by
+    where the ball ends up going after bouncing off any wall within a metre (so in a
+    corner it banks the ball out), skip headings with no kicking spot or that shoot at
+    its own goal, and keep the best: the closest to ball -> goal. Returns (kick_dir,
+    boxed_in); boxed_in means no heading works."""
+    tr = env.cfg.turn_rate
+    n_dirs = int(round(2 * np.pi / tr))
+    cand = th[:, None] + (np.arange(n_dirs) - n_dirs // 2) * tr   # (M, n_dirs)
+    cx, cy = np.cos(cand), np.sin(cand)
+    bx, by = bx[:, None], by[:, None]
+    fits = _spot_fits(env, bx, by, cx, cy, spot, clear)
+    y_wall = by + (np.sign(cx) * env._bx - bx) / np.where(cx != 0, cx, 1.0) * cy
+    at_own_goal = (cx * np.sign(goal_x)[:, None] < -1e-9) & (np.abs(y_wall) < env._ghw + 0.5)
+    ex = np.where((np.abs(bx + cx) > env._bx) & (np.abs(y_wall) >= env._ghw), -cx, cx)
+    ey = np.where(np.abs(by + cy) > env._by, -cy, cy)
+    nx, ny = np.sign(bx + cx), np.sign(by + cy)              # a cut corner it would hit
+    en = np.where(np.abs(bx + cx) + np.abs(by + cy) > env._bc, 0.5 * (ex * nx + ey * ny), 0.0)
+    ex, ey = ex - 2 * np.maximum(en, 0.0) * nx, ey - 2 * np.maximum(en, 0.0) * ny
+    score = np.where(fits & ~at_own_goal, ex * np.cos(aim)[:, None] + ey * np.sin(aim)[:, None], -np.inf)
+    rows, best = np.arange(len(th)), np.argmax(score, axis=1)
+    boxed_in = ~np.isfinite(score[rows, best])
+    direct = th + np.round(_wrap(aim - th) / tr) * tr
+    return np.where(boxed_in, direct, cand[rows, best]), boxed_in
 
 
 class ScriptedPlayer:
@@ -57,37 +93,21 @@ class ScriptedPlayer:
         by = env.ball_pos[:, None, 1]
         goal_x = env.team_sign[players] * env._hl  # (k,) centre of the goal each attacks
 
-        # 1. aim: try every heading its turns can reach. Its kicking spot is just
-        #    behind the ball, pulled inside the field; it must still leave the ball in
-        #    reach, in front, and not overlapping the player. Score each heading by where the ball ends up going, after
-        #    bouncing off any wall within a metre (so in a corner it banks the ball out),
-        #    and never shoot at its own goal. Pick the best: the closest to ball -> goal.
+        # 1. aim: the heading its turns can reach that is closest to ball -> goal
+        #    centre. Near a wall, or if that heading has no kicking spot, search every
+        #    reachable heading instead (see _search_kick_dir).
         spot = clear + 0.05
-        aim = np.arctan2(-by, goal_x - bx)
-        n_dirs = int(round(2 * np.pi / tr))
-        offsets = (np.arange(n_dirs) - n_dirs // 2) * tr
-        cand = th[..., None] + offsets                       # (B, k, n_dirs)
-        cx, cy = np.cos(cand), np.sin(cand)
-        bxc, byc = bx[..., None], by[..., None]
-        sx, sy = _inside(env, bxc - cx * spot, byc - cy * spot)
-        gx, gy = bxc - sx, byc - sy                          # ball as seen from the spot
-        gd = np.sqrt(gx * gx + gy * gy)
-        fits = (gd >= clear - 0.05) & (gd <= env._reach - 0.05) & (gx * cx + gy * cy >= 0.3 * gd)
-        wall_x = np.sign(cx) * env._bx
-        y_wall = byc + (wall_x - bxc) / np.where(cx != 0, cx, 1.0) * cy
-        mouth = np.abs(y_wall) < env._ghw
-        at_own_goal = (cx * np.sign(goal_x)[:, None] < -1e-9) & (np.abs(y_wall) < env._ghw + 0.5)
-        ex = np.where((np.abs(bxc + cx) > env._bx) & ~mouth, -cx, cx)
-        ey = np.where(np.abs(byc + cy) > env._by, -cy, cy)
-        nx, ny = np.sign(bxc + cx), np.sign(byc + cy)   # a cut corner it would hit
-        en = np.where(np.abs(bxc + cx) + np.abs(byc + cy) > env._bc, 0.5 * (ex * nx + ey * ny), 0.0)
-        ex, ey = ex - 2 * np.maximum(en, 0.0) * nx, ey - 2 * np.maximum(en, 0.0) * ny
-        score = ex * np.cos(aim)[..., None] + ey * np.sin(aim)[..., None]
-        score = np.where(fits & ~at_own_goal, score, -np.inf)
-        best = np.argmax(score, axis=-1)[..., None]
-        boxed_in = ~np.isfinite(np.take_along_axis(score, best, -1)[..., 0])
-        kick_dir = np.where(boxed_in, th + np.round(_wrap(aim - th) / tr) * tr,
-                            np.take_along_axis(cand, best, -1)[..., 0])
+        aim = np.arctan2(-by, goal_x - bx)                   # (B, k)
+        kick_dir = th + np.round(_wrap(aim - th) / tr) * tr
+        fits = _spot_fits(env, bx, by, np.cos(kick_dir), np.sin(kick_dir), spot, clear)
+        near_wall = ((np.abs(bx) > env._bx - 1.0) | (np.abs(by) > env._by - 1.0)
+                     | (np.abs(bx) + np.abs(by) > env._bc - 1.5))
+        search = ~fits | near_wall
+        boxed_in = np.zeros_like(fits)
+        if search.any():
+            r, j = np.nonzero(search)
+            kick_dir[r, j], boxed_in[r, j] = _search_kick_dir(
+                env, th[r, j], bx[r, 0], by[r, 0], goal_x[j], aim[r, j], spot, clear)
         hx, hy = np.cos(kick_dir), np.sin(kick_dir)
 
         # 2. where to go: the kicking spot, or around the ball's side first; if no
@@ -130,4 +150,4 @@ class ScriptedPlayer:
         aligned = np.abs(_wrap(th_new - kick_dir)) <= tr / 2
         on_goal = np.abs(_wrap(th_new - aim)) <= tr / 2 + 1e-9
         kick = np.where(can & aligned & ~boxed_in, np.where(on_goal, self.kick, MEDIUM), NO_KICK)
-        return encode_action(move, turn, kick)
+        return (move * N_TURNS + turn) * N_KICKS + kick  # encode_action, minus its range checks

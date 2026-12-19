@@ -5,8 +5,9 @@ Field
 The field is a rectangle centred on the origin: x in [-L/2, L/2] along its length, y in
 [-W/2, W/2] across it. Each short side has a goal opening of width `goal_width` centred
 on y = 0. Each corner is cut off by a 45-degree wall (`corner_cut`), so the ball can't
-get stuck in a corner where nobody can kick it out. Team 0 attacks the goal at x = +L/2, team 1 the goal at x = -L/2. Players are
-numbered team 0 first: in 2v2, players 0 and 1 are team 0, players 2 and 3 team 1.
+get stuck in a corner where nobody can kick it out. Team 0 attacks the goal at x = +L/2,
+team 1 the goal at x = -L/2. Players are numbered team 0 first: in 2v2, players 0 and 1
+are team 0, players 2 and 3 team 1.
 
 Each step (dt seconds of game time)
 -----------------------------------
