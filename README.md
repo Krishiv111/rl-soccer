@@ -22,7 +22,8 @@ GAE, PPO, then self-play.
 - [ ] Actor-critic (value baseline)
 - [ ] GAE
 - [ ] PPO
-- [ ] Soccer simulator; PPO beats a scripted player 1v1
+- [x] Soccer simulator: 2D physics in numpy, many games stepped at once, 60 discrete actions, scripted opponent
+- [ ] PPO beats a scripted player 1v1
 - [ ] Self-play against the latest copy and against a league of past versions
 - [ ] 2v2: shared team reward vs individual reward
 - [ ] Teamwork metrics, exploiters and held-out evaluation
@@ -38,6 +39,8 @@ uv run pytest                                   # all tests
 uv run pytest -m "not slow"                     # skip the slower behavior tests
 uv run python -m experiments.bandit_testbed     # Sutton & Barto figure 2.2
 uv run python -m experiments.short_corridor     # Sutton & Barto figure 13.1
+uv run python -m experiments.sim_speed          # soccer sim steps per second
+uv run python -m envs.soccer_render             # GIF and PNG replay of a scripted episode
 ```
 
 Each experiment writes a plot and a `summary.json` with its settings, seed and git
@@ -47,7 +50,7 @@ commit to `results/` (not tracked by git).
 
 ```
 rl/            learning algorithms: epsilon-greedy bandit, REINFORCE
-envs/          environments: k-armed Gaussian bandit, short corridor
+envs/          environments: k-armed Gaussian bandit, short corridor, soccer, scripted player
 experiments/   one script per experiment
 tests/         unit and behavior tests
 LOG.md         predictions before each run, results after
