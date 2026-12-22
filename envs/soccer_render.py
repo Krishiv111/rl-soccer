@@ -1,10 +1,15 @@
-"""Replays of soccer episodes with matplotlib: an animated GIF or a PNG strip of frames.
+"""Replays of soccer episodes: an animated GIF or PNG strip with matplotlib, or a 3D page.
 
 Not used in training. Record one game of an env, then draw it:
 
     episode = record_episode(env, policy)          # policy(obs) -> actions
     save_gif(episode, "replay.gif")
     save_strip(episode, "replay.png", n=8)
+    save_3d([{"name": "My game", "blurb": "...", "episode": episode}], "index.html")
+
+save_3d writes viewer/soccer_3d.html with the games inside it: a three.js page (loaded
+from a CDN, so it needs internet) to play, scrub and orbit around the replays. The
+physics stays 2D; the heights in that view are only for the picture.
 
 From the command line, the scripted player on an empty goal, or scripted vs scripted:
 
@@ -14,7 +19,9 @@ From the command line, the scripted player on an empty goal, or scripted vs scri
 from __future__ import annotations
 
 import argparse
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -25,6 +32,7 @@ from envs.soccer import N_ACTIONS, SoccerEnv, make_env
 
 TEAM_COLORS = ("#2f6fdf", "#e0483e")  # team 0 blue, team 1 red
 TRAIL = 15  # ball positions shown behind it
+VIEWER_3D = Path(__file__).resolve().parents[1] / "viewer" / "soccer_3d.html"
 
 
 def record_episode(env: SoccerEnv, policy=None, game: int = 0, seed=None) -> dict:
@@ -132,6 +140,44 @@ def save_strip(episode: dict, path, n: int = 8, cols: int = 4) -> None:
         draw_frame(fig.add_subplot(rows, cols, k + 1), episode, i)
     fig.tight_layout()
     fig.savefig(path)
+
+
+def episode_rows(episode: dict) -> list:
+    """One compact row per frame for the 3D viewer: ball x, y, then x, y, heading of
+    each player, then a bitmask of the players who kicked (bit p for player p)."""
+    rows = []
+    for f in episode["frames"]:
+        row = [round(float(v), 3) for v in f["ball"]]
+        for (x, y), h in zip(f["pos"], f["heading"]):
+            row += [round(float(x), 3), round(float(y), 3), round(float(h), 3)]
+        row.append(int(sum(1 << p for p, k in enumerate(f["kicked"]) if k)))
+        rows.append(row)
+    return rows
+
+
+def save_3d(games: list, path) -> None:
+    """Write the 3D replay page with these games in it. Each game is a dict with
+    "name", "blurb" and "episode" (from record_episode); all must share one field."""
+    if not games:
+        raise ValueError("need at least one game")
+    c = games[0]["episode"]["cfg"]
+    field = (c.field_length, c.field_width, c.goal_width, c.corner_cut, c.player_radius, c.ball_radius, c.dt)
+    data = {"cfg": {"L": c.field_length, "W": c.field_width, "goal": c.goal_width, "cut": c.corner_cut,
+                    "rp": c.player_radius, "rb": c.ball_radius, "dt": c.dt}, "episodes": []}
+    for i, g in enumerate(games):
+        ep, gc = g["episode"], g["episode"]["cfg"]
+        if (gc.field_length, gc.field_width, gc.goal_width, gc.corner_cut, gc.player_radius,
+                gc.ball_radius, gc.dt) != field:
+            raise ValueError(f"game {i} ({g['name']}) has a different field or timestep from game 0")
+        data["episodes"].append({"key": f"game-{i}", "name": g["name"], "blurb": g.get("blurb", ""),
+                                 "team": [int(t) for t in ep["team"]], "scoring": int(ep["scoring_team"]),
+                                 "frames": episode_rows(ep)})
+    page = VIEWER_3D.read_text()
+    if page.count("/*DATA*/null") != 1:
+        raise RuntimeError(f"{VIEWER_3D} has lost its /*DATA*/null placeholder")
+    # "</" can't appear inside the inline script; names and blurbs are only ever shown as text
+    blob = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
+    Path(path).write_text(page.replace("/*DATA*/null", blob))
 
 
 def main() -> None:

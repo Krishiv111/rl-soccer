@@ -391,3 +391,35 @@ def test_replay_records_one_game_and_draws_it(tmp_path):
     save_gif(ep, tmp_path / "replay.gif", every=4)
     assert (tmp_path / "strip.png").stat().st_size > 1000
     assert (tmp_path / "replay.gif").stat().st_size > 1000
+
+
+def test_3d_page_holds_the_recorded_games(tmp_path):
+    import json
+    import re
+
+    from envs.soccer_render import record_episode, save_3d
+
+    bot = ScriptedPlayer()
+    games = []
+    for stage, seed in (("empty_goal", 0), ("1v1", 1)):
+        env = make_env(stage, n_envs=1, seed=seed)
+        games.append({"name": f"{stage} </script>", "blurb": "b",
+                      "episode": record_episode(env, lambda obs, env=env: bot.act(env, env.controlled))})
+    save_3d(games, tmp_path / "index.html")
+    page = (tmp_path / "index.html").read_text()
+    assert "</script>\",\"blurb" not in page  # names can't end the inline script early
+    data = json.loads(re.search(r"const DATA = (.*?);\nconst C =", page, re.S).group(1))
+    assert [e["name"] for e in data["episodes"]] == [g["name"] for g in games]
+    for e, g in zip(data["episodes"], games):
+        ep = g["episode"]
+        assert len(e["frames"]) == len(ep["frames"]) and e["scoring"] == ep["scoring_team"]
+        n = len(ep["team"])
+        assert all(len(row) == 2 + 3 * n + 1 for row in e["frames"])
+        last = ep["frames"][-1]
+        np.testing.assert_allclose(e["frames"][-1][:2], last["ball"], atol=1e-3)
+        np.testing.assert_allclose(e["frames"][-1][2:4], last["pos"][0], atol=1e-3)
+    kicks = [row[-1] for row in data["episodes"][0]["frames"]]
+    assert any(k & 1 for k in kicks)  # the scripted player's shot is marked
+    with pytest.raises(ValueError):  # games on different fields can't share a page
+        other = make_env("empty_goal", n_envs=1, seed=0, field_length=14.0)
+        save_3d(games + [{"name": "x", "episode": record_episode(other)}], tmp_path / "bad.html")

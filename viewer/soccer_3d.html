@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soccer sim in 3D</title>
+<meta name="claude:search" content="A 3D replay viewer for a small soccer simulator. Pick a recorded game, play, pause and scrub it, and orbit the camera around a floodlit pitch where blue and red players chase a white ball. Like a sports broadcast replay or a game's spectator mode.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b2215;--panel:#113020;--line:#24503a;--ink:#eef5ef;--soft:#a9c4b2;--blue:#3d7bff;--red:#ff4d3f;--kick:#ffd23f}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+header,main,footer{max-width:1240px;margin:0 auto;padding-inline:max(16px,4vw)}
+header{padding-block:22px 14px;display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px}
+h1{font:700 clamp(32px,5vw,46px)/1.05 "Barlow Condensed",system-ui,sans-serif;margin:0}
+header p{margin:0;color:var(--soft);max-width:62ch}
+#stage{position:relative;height:clamp(320px,58vw,70vh);border-radius:14px;overflow:hidden;background:#06150c;box-shadow:0 18px 50px #0008}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none}
+#wait{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font-size:17px}
+#board{position:absolute;top:12px;left:12px;display:flex;align-items:stretch;font:700 22px/1 "Barlow Condensed",sans-serif;border-radius:8px;overflow:hidden;box-shadow:0 4px 16px #0007;pointer-events:none}
+#board span{padding:8px 12px;display:flex;align-items:center}
+#board .b{background:var(--blue)}#board .r{background:var(--red)}
+#board .s{background:#0d1a12f0;min-width:84px;justify-content:center;gap:8px;font-size:26px}
+#clock{position:absolute;top:12px;right:12px;background:#0d1a12f0;padding:8px 12px;border-radius:8px;font:600 20px/1 "Barlow Condensed",sans-serif;pointer-events:none;font-variant-numeric:tabular-nums}
+#goal{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%) scale(.6);opacity:0;font:700 clamp(54px,11vw,120px)/1 "Barlow Condensed",sans-serif;letter-spacing:.02em;text-shadow:0 6px 30px #000a;pointer-events:none;transition:opacity .25s,transform .35s}
+#goal.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+#hint{position:absolute;bottom:10px;left:12px;font-size:13px;color:#d8e6dccc;pointer-events:none}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
+.eps{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}
+button,select{font:600 16px/1 Barlow,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer}
+button:hover,select:hover{border-color:#3f7a5a}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--kick);outline-offset:2px}
+.eps button{flex:none}
+.eps button[aria-pressed=true],.cams button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#play{min-width:96px}
+#scrub{flex:1 1 220px;accent-color:var(--kick);height:44px}
+#tlabel{font-variant-numeric:tabular-nums;color:var(--soft);min-width:9ch}
+.cams{display:flex;gap:6px;flex-wrap:wrap}
+.cams button{padding:0 12px}
+.about{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:24px;padding-block:22px 36px}
+.about h2{font:700 26px/1.1 "Barlow Condensed",sans-serif;margin:0 0 6px}
+.about p{margin:0 0 10px;max-width:66ch}
+.note{color:var(--soft);font-size:15px}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0;font-size:15px}
+.facts dt{color:var(--soft)}.facts dd{margin:0}
+@media(max-width:700px){.about{grid-template-columns:minmax(0,1fr)}#hint{display:none}#board{font-size:18px}#board .s{font-size:22px;min-width:70px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Soccer sim in 3D</h1>
+  <p>Real games recorded from the simulator, replayed on a floodlit pitch. Pick a game, then drag to orbit and scroll or pinch to zoom.</p>
+</header>
+<main>
+  <div id="stage">
+    <div id="wait">Loading the 3D view…</div>
+    <div id="board" aria-live="polite"><span class="b">Blue</span><span class="s"><b id="sb">0</b>–<b id="sr">0</b></span><span class="r">Red</span></div>
+    <div id="clock">0.0 s</div>
+    <div id="goal">Goal</div>
+    <div id="hint">Drag to orbit · scroll to zoom · space to pause</div>
+  </div>
+  <div class="bar eps" id="eps" role="group" aria-label="Recorded game"></div>
+  <div class="bar">
+    <button id="play" type="button">Pause</button>
+    <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="Replay position">
+    <span id="tlabel">step 0</span>
+    <select id="speed" aria-label="Playback speed">
+      <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+    </select>
+  </div>
+  <div class="bar cams" id="cams" role="group" aria-label="Camera"></div>
+</main>
+<footer class="about">
+  <div>
+    <h2 id="ename">Game</h2>
+    <p id="eblurb"></p>
+    <p class="note">The simulator is 2D: players and ball move on the ground, and the ball never leaves it. The bodies, goal frames, stands and lights are only for the picture. The ring under each player is its real size in the physics, and a yellow ring flashes when a player kicks.</p>
+  </div>
+  <dl class="facts" id="facts"></dl>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const DATA = /*DATA*/null;
+const C = DATA ? DATA.cfg : {}, EPS = DATA ? DATA.episodes : [];
+const hl = C.L / 2, hw = C.W / 2, ghw = C.goal / 2, cut = C.cut;
+const TEAM = [0x3d7bff, 0xff4d3f], TEAM_NAME = ['Blue', 'Red'];
+const $ = id => document.getElementById(id);
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const CAMS = [
+  {key:'broadcast', name:'Broadcast', pos:[0, 8.5, 10.5], at:[0, 0, 0.6]},
+  {key:'overhead', name:'Overhead', pos:[0, 15.5, 0.01], at:[0, 0, 0]},
+  {key:'behind', name:'Behind blue goal', pos:[-11.5, 3.6, 0], at:[1.5, 0, 0]},
+  {key:'follow', name:'Follow ball', pos:[0, 4.2, 5.2], at:[0, 0, 0], follow:true},
+];
+
+let state = {ep: 0, t: 0, playing: !reduce, speed: 1, cam: 'broadcast'};
+
+function boot(saved) {
+  if (saved && typeof saved === 'object') state = Object.assign(state, saved);
+  if (!DATA) {
+    $('wait').textContent = 'No games in this file. Build it with: uv run python -m experiments.replay_3d';
+    return;
+  }
+  if (!window.THREE || !THREE.OrbitControls) {
+    $('wait').textContent = 'The 3D library did not load. Check the connection and reload.';
+    return;
+  }
+  start();
+}
+
+function start() {
+  const stage = $('stage');
+  const renderer = new THREE.WebGLRenderer({antialias: true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  stage.prepend(renderer.domElement);
+  $('wait').remove();
+
+  // colours are written in sRGB; three r128 lights in linear, so convert them
+  const lin = hex => new THREE.Color(hex).convertSRGBToLinear();
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x07160d);
+  scene.fog = new THREE.Fog(lin(0x07160d), 24, 55);
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 200);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.maxPolarAngle = Math.PI * 0.48;
+  controls.minDistance = 3;
+  controls.maxDistance = 30;
+
+  // lights: sky fill plus one floodlight that casts shadows
+  scene.add(new THREE.HemisphereLight(lin(0xcfe8ff), lin(0x1d3a22), 0.6));
+  const sun = new THREE.DirectionalLight(0xfff4e0, 1.25);
+  sun.position.set(-7, 14, 8);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, {left: -10, right: 10, top: 8, bottom: -8, near: 1, far: 40});
+  sun.shadow.bias = -0.0005;
+  scene.add(sun);
+
+  const std = (color, extra) => new THREE.MeshStandardMaterial(Object.assign({color: color instanceof THREE.Color ? color : lin(color), roughness: 0.7}, extra));
+
+  // ground around the pitch
+  const outer = new THREE.Mesh(new THREE.PlaneGeometry(70, 50), std(0x123521, {roughness: 1}));
+  outer.rotation.x = -Math.PI / 2; outer.position.y = -0.02; outer.receiveShadow = true;
+  scene.add(outer);
+
+  // the pitch: the sim's field with cut corners, striped and marked on a canvas
+  const corners = [[-hl + cut, -hw], [hl - cut, -hw], [hl, -hw + cut], [hl, hw - cut],
+                   [hl - cut, hw], [-hl + cut, hw], [-hl, hw - cut], [-hl, -hw + cut]];
+  const px = 100, cv = document.createElement('canvas');
+  cv.width = C.L * px; cv.height = C.W * px;
+  const g = cv.getContext('2d');
+  for (let i = 0; i < C.L; i++) { g.fillStyle = i % 2 ? '#2f8a3c' : '#287f35'; g.fillRect(i * px, 0, px, cv.height); }
+  const P = ([x, y]) => [(x + hl) * px, (hw - y) * px];
+  g.strokeStyle = '#f4f8f2'; g.lineWidth = 6;
+  g.beginPath(); corners.forEach((c, i) => g[i ? 'lineTo' : 'moveTo'](...P(c))); g.closePath(); g.stroke();
+  g.beginPath(); g.moveTo(...P([0, -hw])); g.lineTo(...P([0, hw])); g.stroke();
+  g.beginPath(); g.arc(...P([0, 0]), 1.0 * px, 0, Math.PI * 2); g.stroke();
+  g.beginPath(); g.arc(...P([0, 0]), 7, 0, Math.PI * 2); g.fillStyle = '#f4f8f2'; g.fill();
+  const tex = new THREE.CanvasTexture(cv);
+  tex.encoding = THREE.sRGBEncoding;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const shape = new THREE.Shape(corners.map(([x, y]) => new THREE.Vector2(x, y)));
+  const pg = new THREE.ShapeGeometry(shape);
+  const pos = pg.attributes.position, uv = pg.attributes.uv;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + hl) / C.L, (pos.getY(i) + hw) / C.W);
+  pg.rotateX(-Math.PI / 2);
+  const pitch = new THREE.Mesh(pg, std(0xffffff, {map: tex, roughness: 0.95}));
+  pitch.receiveShadow = true;
+  scene.add(pitch);
+
+  // boards along every wall, leaving the goal mouths open
+  const segs = [];
+  corners.forEach((a, i) => {
+    const b = corners[(i + 1) % corners.length];
+    if (Math.abs(a[0]) === hl && Math.abs(b[0]) === hl) {  // a short side: split around the goal
+      const s = Math.sign(a[1] - b[1]);
+      segs.push([a, [a[0], s * ghw]], [[a[0], -s * ghw], b]);
+    } else segs.push([a, b]);
+  });
+  const boardMat = std(0xe9efe9, {roughness: 0.5}), boardTop = std(0x1f2a24);
+  for (const [a, b] of segs) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    let nx = dy / len, ny = -dx / len;
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    if (nx * mx + ny * my < 0) { nx = -nx; ny = -ny; }
+    const m = new THREE.Mesh(new THREE.BoxGeometry(len + 0.08, 0.3, 0.08), boardMat);
+    m.position.set(mx + nx * 0.04, 0.15, -(my + ny * 0.04));
+    m.rotation.y = Math.atan2(dy, dx);
+    m.castShadow = m.receiveShadow = true;
+    scene.add(m);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(len + 0.08, 0.04, 0.1), boardTop);
+    top.position.set(m.position.x, 0.31, m.position.z); top.rotation.y = m.rotation.y;
+    scene.add(top);
+  }
+
+  // goals: posts, crossbar and a net in the colour of the team defending it
+  const nets = [];
+  for (const [side, team] of [[-1, 0], [1, 1]]) {
+    const x = side * hl, h = 0.8, d = 0.55;
+    const post = std(0xffffff, {roughness: 0.3, metalness: 0.2});
+    for (const y of [-ghw, ghw]) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, h, 12), post);
+      p.position.set(x, h / 2, -y); p.castShadow = true; scene.add(p);
+    }
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2 * ghw, 12), post);
+    bar.rotation.x = Math.PI / 2; bar.position.set(x, h, 0); bar.castShadow = true; scene.add(bar);
+    const net = new THREE.Group();
+    const box = new THREE.BoxGeometry(d, h, 2 * ghw);
+    net.add(new THREE.Mesh(box, new THREE.MeshStandardMaterial({color: lin(TEAM[team]), transparent: true, opacity: 0.22, side: THREE.DoubleSide})));
+    net.add(new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({color: 0xffffff, transparent: true, opacity: 0.7})));
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(d, h, 2 * ghw, 4, 6, 12), new THREE.MeshBasicMaterial({color: 0xffffff, wireframe: true, transparent: true, opacity: 0.25}));
+    net.add(mesh);
+    net.position.set(x + side * d / 2, h / 2, 0);
+    scene.add(net);
+    nets.push(net);
+  }
+
+  // stands with a crowd on the far side, and four floodlight towers
+  let seed = 7;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const tierMat = std(0x26332c, {roughness: 0.9});
+  const fans = [];
+  for (let row = 0; row < 4; row++) {
+    const z = -(hw + 1.0 + row * 0.75), y = 0.35 + row * 0.42;
+    const tier = new THREE.Mesh(new THREE.BoxGeometry(C.L + 4, y, 0.75), tierMat);
+    tier.position.set(0, y / 2, z); tier.receiveShadow = true; scene.add(tier);
+    for (let i = 0; i < 46; i++) if (rand() > 0.12) fans.push([-(C.L + 3.4) / 2 + i * (C.L + 3.4) / 45 + (rand() - 0.5) * 0.1, y, z]);
+  }
+  const crowdColors = [0x3d7bff, 0xff4d3f, 0xf2f2ee, 0xffd23f, 0x8aa39a, 0x3d7bff, 0xff4d3f];
+  const crowd = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 0.42, 0.22), std(0xffffff, {roughness: 0.8}), fans.length);
+  const tmp = new THREE.Object3D(), col = new THREE.Color();
+  fans.forEach(([x, y, z], i) => {
+    tmp.position.set(x, y + 0.21, z); tmp.updateMatrix(); crowd.setMatrixAt(i, tmp.matrix);
+    crowd.setColorAt(i, col.setHex(crowdColors[Math.floor(rand() * crowdColors.length)]).convertSRGBToLinear());
+  });
+  crowd.castShadow = true;
+  scene.add(crowd);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const x = sx * (hl + 2.2), z = sz * (hw + (sz < 0 ? 4.4 : 2.6));
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 7, 10), std(0x55625b));
+    pole.position.set(x, 3.5, z); scene.add(pole);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.6, 0.2), new THREE.MeshBasicMaterial({color: 0xfffbea}));
+    lamp.position.set(x, 7.1, z); lamp.lookAt(0, 0, 0); scene.add(lamp);
+  }
+
+  // players: a footprint at their true radius, a body, a head and a visor that shows the heading
+  const players = [];
+  function makePlayer(team) {
+    const grp = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(C.rp * 0.82, C.rp, 40), new THREE.MeshBasicMaterial({color: lin(TEAM[team]), transparent: true, opacity: 0.85, side: THREE.DoubleSide}));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.012; grp.add(ring);
+    const shade = lin(TEAM[team]);
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(C.rp * 0.72, C.rp * 0.86, 0.62, 28), std(shade, {roughness: 0.45}));
+    body.position.y = 0.36; body.castShadow = true; grp.add(body);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 24, 16), std(shade.clone().lerp(new THREE.Color(0xffffff), 0.25), {roughness: 0.4}));
+    head.position.y = 0.86; head.castShadow = true; grp.add(head);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.26), new THREE.MeshStandardMaterial({color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.6}));
+    visor.position.set(0.15, 0.88, 0); grp.add(visor);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.2, 12), new THREE.MeshBasicMaterial({color: 0xffffff}));
+    nose.rotation.z = -Math.PI / 2; nose.position.set(C.rp + 0.08, 0.02, 0); grp.add(nose);
+    const kick = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48), new THREE.MeshBasicMaterial({color: lin(0xffd23f), transparent: true, opacity: 0, side: THREE.DoubleSide}));
+    kick.rotation.x = -Math.PI / 2; kick.position.y = 0.02;
+    scene.add(grp); scene.add(kick);
+    return {grp, kick};
+  }
+
+  // the ball, with patches so you can see it roll
+  const bc = document.createElement('canvas'); bc.width = 256; bc.height = 128;
+  const bg = bc.getContext('2d');
+  bg.fillStyle = '#fbfbf7'; bg.fillRect(0, 0, 256, 128); bg.fillStyle = '#1b1b1b';
+  for (const [u, v] of [[0.1, 0.5], [0.35, 0.5], [0.6, 0.5], [0.85, 0.5], [0.22, 0.15], [0.72, 0.15], [0.22, 0.85], [0.72, 0.85], [0.47, 0.1], [0.47, 0.9]]) {
+    bg.beginPath(); bg.arc(u * 256, v * 128, 13, 0, Math.PI * 2); bg.fill();
+  }
+  const btex = new THREE.CanvasTexture(bc); btex.encoding = THREE.sRGBEncoding;
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(C.rb, 32, 20), std(0xffffff, {map: btex, roughness: 0.35}));
+  ball.castShadow = true;
+  scene.add(ball);
+  const TRAIL = 18;
+  const trailGeo = new THREE.BufferGeometry();
+  trailGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRAIL * 3), 3));
+  const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({color: 0xffffff, transparent: true, opacity: 0.55}));
+  scene.add(trail);
+
+  // ---------------------------------------------------------------- playback
+  let ep, nP, frames, kicks, goalFrame, lastBall = null;
+  const HOLD = 2.2;  // seconds to linger on the last frame before looping
+  const epButtons = EPS.map((e, i) => `<button type="button" data-i="${i}">${esc(e.name)}</button>`).join('');
+  $('eps').innerHTML = epButtons;
+  $('cams').innerHTML = CAMS.map(c => `<button type="button" data-k="${c.key}">${esc(c.name)}</button>`).join('');
+
+  function load(i, keepTime) {
+    state.ep = i; ep = EPS[i]; frames = ep.frames; nP = ep.team.length;
+    while (players.length) { const p = players.pop(); scene.remove(p.grp); scene.remove(p.kick); }
+    ep.team.forEach(t => players.push(makePlayer(t)));
+    kicks = ep.team.map((_, p) => frames.map((f, k) => (f[2 + 3 * nP] >> p) & 1 ? k : -1).filter(k => k >= 0));
+    goalFrame = ep.scoring >= 0 ? frames.length - 1 : -1;
+    if (!keepTime) state.t = 0;
+    lastBall = null;
+    document.querySelectorAll('#eps button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.i === i)));
+    $('ename').textContent = ep.name;
+    $('eblurb').textContent = ep.blurb;
+    const steps = frames.length - 1;
+    const result = ep.scoring >= 0 ? `${TEAM_NAME[ep.scoring]} scores after ${steps} steps` : `No goal in ${steps} steps`;
+    const facts = [['Result', result], ['Game time', `${(steps * C.dt).toFixed(1)} s at ${Math.round(1 / C.dt)} steps a second`],
+                   ['Players', nP === 1 ? 'one attacker, no opponent' : `${nP / 2} a side`], ['Field', `${C.L} × ${C.W}, goal ${C.goal} wide`]];
+    $('facts').innerHTML = facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  }
+
+  const lerp = (a, b, u) => a + (b - a) * u;
+  const lerpAng = (a, b, u) => { let d = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; return a + d * u; };
+  const duration = () => (frames.length - 1) * C.dt;
+
+  function sample(fi) {  // interpolated state at fractional frame index fi
+    const i = Math.min(Math.floor(fi), frames.length - 1), j = Math.min(i + 1, frames.length - 1), u = fi - i;
+    const a = frames[i], b = frames[j];
+    const out = {bx: lerp(a[0], b[0], u), by: lerp(a[1], b[1], u), p: []};
+    for (let p = 0; p < nP; p++) {
+      const o = 2 + 3 * p;
+      out.p.push([lerp(a[o], b[o], u), lerp(a[o + 1], b[o + 1], u), lerpAng(a[o + 2], b[o + 2], u)]);
+    }
+    return out;
+  }
+
+  const axis = new THREE.Vector3(), q = new THREE.Quaternion();
+  function draw() {
+    const t = Math.min(state.t, duration());
+    const fi = t / C.dt, s = sample(fi);
+    s.p.forEach(([x, y, h], p) => {
+      players[p].grp.position.set(x, 0, -y);
+      players[p].grp.rotation.y = h;
+      const since = kicks[p].map(k => t - k * C.dt).filter(d => d >= 0 && d < 0.45);
+      const k = players[p].kick;
+      if (since.length) {
+        const d = Math.min(...since), r = C.rp + 0.15 + d * 1.6;
+        k.position.set(x, 0.02, -y); k.scale.setScalar(r); k.material.opacity = 1 - d / 0.45;
+      } else k.material.opacity = 0;
+    });
+    ball.position.set(s.bx, C.rb, -s.by);
+    if (lastBall) {  // roll: turn about the axis across the motion by distance / radius
+      const dx = s.bx - lastBall[0], dz = -s.by - lastBall[1], dist = Math.hypot(dx, dz);
+      if (dist > 1e-5 && dist < 1.5) {
+        axis.set(dz, 0, -dx).normalize();
+        ball.quaternion.premultiply(q.setFromAxisAngle(axis, dist / C.rb));
+      }
+    }
+    lastBall = [s.bx, -s.by];
+    const arr = trailGeo.attributes.position.array;
+    for (let k = 0; k < TRAIL; k++) {
+      const f = Math.max(0, fi - (TRAIL - 1 - k) * 0.5);
+      const ss = sample(f);
+      arr[3 * k] = ss.bx; arr[3 * k + 1] = 0.03; arr[3 * k + 2] = -ss.by;
+    }
+    trailGeo.attributes.position.needsUpdate = true;
+    const scored = goalFrame >= 0 && fi >= goalFrame - 1e-6;
+    $('sb').textContent = scored && ep.scoring === 0 ? '1' : '0';
+    $('sr').textContent = scored && ep.scoring === 1 ? '1' : '0';
+    const g = $('goal');
+    g.classList.toggle('on', scored);
+    if (scored) { g.textContent = `Goal ${TEAM_NAME[ep.scoring].toLowerCase()}`; g.style.color = ep.scoring ? '#ff7b70' : '#7fa8ff'; }
+    nets.forEach((n, side) => { const hit = scored && ep.scoring === 1 - side; n.scale.x = hit ? 1.12 + 0.05 * Math.sin(performance.now() / 70) : 1; });
+    $('clock').textContent = `${t.toFixed(1)} s`;
+    $('tlabel').textContent = `step ${Math.round(fi)} / ${frames.length - 1}`;
+    if (document.activeElement !== $('scrub')) $('scrub').value = String(Math.round(t / duration() * 1000));
+  }
+
+  // ---------------------------------------------------------------- camera
+  let camGoal = null;
+  function setCam(key, instant) {
+    const c = CAMS.find(c => c.key === key) || CAMS[0];
+    state.cam = c.key;
+    document.querySelectorAll('#cams button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === c.key)));
+    const at = new THREE.Vector3(...c.at), from = new THREE.Vector3(...c.pos);
+    if (c.follow) { at.copy(ball.position); from.add(at); }
+    if (instant || reduce) { camera.position.copy(from); controls.target.copy(at); camGoal = null; }
+    else camGoal = {from, at, k: 0};
+  }
+
+  // ---------------------------------------------------------------- loop
+  let last = performance.now(), held = 0;
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    if (state.playing) {
+      if (state.t < duration()) state.t = Math.min(duration(), state.t + dt * state.speed);
+      else if ((held += dt) > HOLD) { held = 0; state.t = 0; lastBall = null; }
+    }
+    draw();
+    const c = CAMS.find(c => c.key === state.cam);
+    if (camGoal) {
+      camGoal.k = Math.min(1, camGoal.k + dt * 2.2);
+      camera.position.lerp(camGoal.from, camGoal.k * 0.35);
+      controls.target.lerp(camGoal.at, camGoal.k * 0.35);
+      if (camGoal.k >= 1 && camera.position.distanceTo(camGoal.from) < 0.05) camGoal = null;
+    } else if (c && c.follow) {  // keep the viewer's orbit, but carry it along with the ball
+      const delta = ball.position.clone().sub(controls.target).multiplyScalar(Math.min(1, dt * 4));
+      delta.y = 0;
+      controls.target.add(delta); camera.position.add(delta);
+    }
+    controls.update();
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.fov = w / h < 1.2 ? 52 : 40;
+    camera.updateProjectionMatrix();
+  }
+  const ro = new ResizeObserver(resize);
+  ro.observe(stage);
+
+  // ---------------------------------------------------------------- controls
+  const syncPlay = () => { $('play').textContent = state.playing ? 'Pause' : 'Play'; };
+  $('play').addEventListener('click', () => {
+    if (!state.playing && state.t >= duration()) { state.t = 0; lastBall = null; }
+    state.playing = !state.playing; held = 0; syncPlay();
+  });
+  $('scrub').addEventListener('input', e => { state.t = (+e.target.value / 1000) * duration(); held = 0; lastBall = null; });
+  $('speed').addEventListener('change', e => { state.speed = +e.target.value; });
+  $('eps').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { load(+b.dataset.i); held = 0; } });
+  $('cams').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setCam(b.dataset.k); });
+  addEventListener('keydown', e => {
+    if (e.target.closest('input,select,button') && e.key !== ' ') return;
+    if (e.key === ' ' && !e.target.closest('button,select')) { e.preventDefault(); $('play').click(); }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      state.playing = false; syncPlay(); lastBall = null;
+      state.t = Math.max(0, Math.min(duration(), state.t + (e.key === 'ArrowRight' ? C.dt : -C.dt)));
+    }
+  });
+  window.claude?.hot?.snapshot?.(() => state);
+
+  $('speed').value = String(state.speed);
+  load(Math.min(Math.max(0, state.ep | 0), EPS.length - 1), true);
+  syncPlay();
+  resize();
+  draw();
+  setCam(state.cam, true);
+  requestAnimationFrame(frame);
+}
+
+window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>

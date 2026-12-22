@@ -41,6 +41,7 @@ uv run python -m experiments.bandit_testbed     # Sutton & Barto figure 2.2
 uv run python -m experiments.short_corridor     # Sutton & Barto figure 13.1
 uv run python -m experiments.sim_speed          # soccer sim steps per second
 uv run python -m envs.soccer_render             # GIF and PNG replay of a scripted episode
+uv run python -m experiments.replay_3d          # 3D replay page of five recorded games
 ```
 
 Each experiment writes a plot and a `summary.json` with its settings, seed and git
@@ -52,6 +53,7 @@ commit to `results/` (not tracked by git).
 rl/            learning algorithms: epsilon-greedy bandit, REINFORCE
 envs/          environments: k-armed Gaussian bandit, short corridor, soccer, scripted player
 experiments/   one script per experiment
+viewer/        3D replay page (three.js); experiments.replay_3d fills it with games
 tests/         unit and behavior tests
 LOG.md         predictions before each run, results after
 ```
