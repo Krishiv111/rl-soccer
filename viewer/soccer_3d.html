@@ -19,7 +19,8 @@ h1{font:700 clamp(32px,5vw,46px)/1.05 "Barlow Condensed",system-ui,sans-serif;ma
 header p{margin:0;color:var(--soft);max-width:62ch}
 #stage{position:relative;height:clamp(320px,58vw,70vh);border-radius:14px;overflow:hidden;background:#06150c;box-shadow:0 18px 50px #0008}
 #stage canvas{display:block;width:100%;height:100%;touch-action:none}
-#wait{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font-size:17px}
+#wait{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--ink);font-size:17px;background:#06150cd9;z-index:2}
+#wait[hidden]{display:none}
 #board{position:absolute;top:12px;left:12px;display:flex;align-items:stretch;font:700 22px/1 "Barlow Condensed",sans-serif;border-radius:8px;overflow:hidden;box-shadow:0 4px 16px #0007;pointer-events:none}
 #board span{padding:8px 12px;display:flex;align-items:center}
 #board .b{background:var(--blue)}#board .r{background:var(--red)}
@@ -117,16 +118,28 @@ function boot(saved) {
 }
 
 function start() {
-  const stage = $('stage');
-  const renderer = new THREE.WebGLRenderer({antialias: true});
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const stage = $('stage'), say = text => { $('wait').textContent = text; $('wait').hidden = !text; };
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({antialias: true});
+  } catch (err) {
+    say('This view needs WebGL (3D graphics), which is turned off here. Try the page in Chrome or Safari.');
+    return;
+  }
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   stage.prepend(renderer.domElement);
-  $('wait').remove();
+  say('');
+  let lost = false;  // the GPU can drop the 3D context; three rebuilds it when it comes back
+  renderer.domElement.addEventListener('webglcontextlost', e => {
+    e.preventDefault(); lost = true;
+    say('The graphics reset and the 3D view stopped. It usually comes back by itself; if not, reload the page.');
+  });
+  renderer.domElement.addEventListener('webglcontextrestored', () => { lost = false; say(''); });
 
   // colours are written in sRGB; three r128 lights in linear, so convert them
   const lin = hex => new THREE.Color(hex).convertSRGBToLinear();
@@ -145,7 +158,7 @@ function start() {
   const sun = new THREE.DirectionalLight(0xfff4e0, 1.25);
   sun.position.set(-7, 14, 8);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1024, 1024);
   Object.assign(sun.shadow.camera, {left: -10, right: 10, top: 8, bottom: -8, near: 1, far: 40});
   sun.shadow.bias = -0.0005;
   scene.add(sun);
@@ -325,7 +338,8 @@ function start() {
   const duration = () => (frames.length - 1) * C.dt;
 
   function sample(fi) {  // interpolated state at fractional frame index fi
-    const i = Math.min(Math.floor(fi), frames.length - 1), j = Math.min(i + 1, frames.length - 1), u = fi - i;
+    fi = Math.max(0, Math.min(fi, frames.length - 1));
+    const i = Math.floor(fi), j = Math.min(i + 1, frames.length - 1), u = fi - i;
     const a = frames[i], b = frames[j];
     const out = {bx: lerp(a[0], b[0], u), by: lerp(a[1], b[1], u), p: []};
     for (let p = 0; p < nP; p++) {
@@ -337,7 +351,7 @@ function start() {
 
   const axis = new THREE.Vector3(), q = new THREE.Quaternion();
   function draw() {
-    const t = Math.min(state.t, duration());
+    const t = Math.max(0, Math.min(state.t, duration()));
     const fi = t / C.dt, s = sample(fi);
     s.p.forEach(([x, y, h], p) => {
       players[p].grp.position.set(x, 0, -y);
@@ -390,9 +404,16 @@ function start() {
   }
 
   // ---------------------------------------------------------------- loop
-  let last = performance.now(), held = 0;
+  let last = performance.now(), held = 0, failed = false;
   function frame(now) {
-    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    requestAnimationFrame(frame);  // first, so one bad frame can't stop the loop
+    // the first timestamp can be a little before `last`: never let time run backwards
+    const dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); last = now;
+    try { tick(dt); } catch (err) {
+      if (!failed) { failed = true; console.error(err); say('The replay hit an error: ' + err.message + '. Reload the page to try again.'); }
+    }
+  }
+  function tick(dt) {
     if (state.playing) {
       if (state.t < duration()) state.t = Math.min(duration(), state.t + dt * state.speed);
       else if ((held += dt) > HOLD) { held = 0; state.t = 0; lastBall = null; }
@@ -410,8 +431,7 @@ function start() {
       controls.target.add(delta); camera.position.add(delta);
     }
     controls.update();
-    renderer.render(scene, camera);
-    requestAnimationFrame(frame);
+    if (!lost) renderer.render(scene, camera);
   }
 
   function resize() {
@@ -435,8 +455,9 @@ function start() {
   $('eps').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { load(+b.dataset.i); held = 0; } });
   $('cams').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setCam(b.dataset.k); });
   addEventListener('keydown', e => {
-    if (e.target.closest('input,select,button') && e.key !== ' ') return;
-    if (e.key === ' ' && !e.target.closest('button,select')) { e.preventDefault(); $('play').click(); }
+    const el = e.target instanceof Element ? e.target : document.body;
+    if (el.closest('input,select,button') && e.key !== ' ') return;
+    if (e.key === ' ' && !el.closest('button,select')) { e.preventDefault(); $('play').click(); }
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       state.playing = false; syncPlay(); lastBall = null;
       state.t = Math.max(0, Math.min(duration(), state.t + (e.key === 'ArrowRight' ? C.dt : -C.dt)));
@@ -450,6 +471,8 @@ function start() {
   resize();
   draw();
   setCam(state.cam, true);
+  controls.update();
+  renderer.render(scene, camera);  // a first picture now, without waiting for the animation loop
   requestAnimationFrame(frame);
 }
 
