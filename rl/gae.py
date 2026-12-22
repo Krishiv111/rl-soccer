@@ -35,4 +35,11 @@ def gae(rewards: Sequence[float], values: Sequence[float], gamma: float, lam: fl
 
     Returns a float array, the same length as `rewards`.
     """
-    raise NotImplementedError
+    grades = np.zeros(len(rewards))                     # one empty slot per step
+    running = 0.0                                       # the grade after the last step is 0
+    for t in reversed(range(len(rewards))):             # last step first
+        next_value = values[t + 1] if t + 1 < len(rewards) else last_value   # guess after
+        delta = rewards[t] + gamma * next_value - values[t]                  # the surprise
+        running = delta + gamma * lam * running         # surprise + a share of the next grade
+        grades[t] = running
+    return grades
