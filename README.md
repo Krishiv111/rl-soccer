@@ -23,8 +23,8 @@ GAE, PPO, then self-play.
 - [x] GAE
 - [x] PPO, scoring on an empty goal (3 seeds, each 100% of 200 new games)
 - [x] Soccer simulator: 2D physics in numpy, many games stepped at once, 60 discrete actions, scripted opponent
-- [ ] PPO beats a scripted player 1v1
-- [ ] Self-play against the latest copy and against a league of past versions
+- [x] PPO beats a scripted player 1v1 (3 seeds: 93-97% of 1,000 kickoffs)
+- [x] Self-play against the latest copy and past versions (not yet compared with latest-only)
 - [ ] 2v2: shared team reward vs individual reward
 - [ ] Teamwork metrics, exploiters and held-out evaluation
 - [ ] Replay viewer and write-up
