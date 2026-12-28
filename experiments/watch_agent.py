@@ -42,7 +42,7 @@ def main(argv=None) -> None:
 
     path = args.model or max((ROOT / "results" / f"ppo_{args.stage}").glob("*/model.pt"))
     saved = torch.load(path)
-    actor = Actor(saved["obs_dim"], N_ACTIONS)
+    actor = Actor(saved["obs_dim"], N_ACTIONS, saved.get("hidden", 64))
     actor.load_state_dict(saved["actor"])
     torch.manual_seed(args.seed)
 

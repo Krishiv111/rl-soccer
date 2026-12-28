@@ -1,0 +1,102 @@
+"""Train a 1v1 agent: first against the scripted player, then by self-play.
+
+    uv run python -m experiments.train_1v1 --name s0 --seed 0
+
+Games start in a mix of zones (envs/scenarios.py). The reward is only +1 / -1 per goal.
+Phase 1 plays the scripted player. Phase 2 (self-play) splits the games between the
+scripted player, a recent copy of the agent, and one older copy from the pool.
+Saves to results/1v1/<name>/.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import time
+
+import numpy as np
+import torch
+
+from envs.opponents import MixedOpponent, NetPlayer
+from envs.scenarios import ScenarioEnv
+from envs.scripted import ScriptedPlayer
+from envs.soccer import N_ACTIONS
+from experiments.common import ROOT, git_state
+from experiments.report_card import play
+from rl.networks import Actor, Critic
+from rl.ppo import ppo_update
+from rl.rollout import collect
+
+
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--name", required=True)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--script-rounds", type=int, default=600)
+    parser.add_argument("--selfplay-rounds", type=int, default=600)
+    parser.add_argument("--envs", type=int, default=256)
+    parser.add_argument("--steps", type=int, default=128)
+    parser.add_argument("--hidden", type=int, default=128)
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--entropy", type=float, default=0.01)
+    parser.add_argument("--gamma", type=float, default=0.995)
+    args = parser.parse_args(argv)
+
+    torch.manual_seed(args.seed)
+    torch.set_num_threads(1)
+    rng = np.random.default_rng(args.seed)
+    out = ROOT / "results" / "1v1" / args.name
+    out.mkdir(parents=True, exist_ok=True)
+
+    bot = ScriptedPlayer()
+    env = ScenarioEnv(args.envs, args.seed, opponent=bot)
+    actor, critic = Actor(env.obs_dim, N_ACTIONS, args.hidden), Critic(env.obs_dim, args.hidden)
+    optimizer = torch.optim.Adam([*actor.parameters(), *critic.parameters()], lr=args.lr, eps=1e-5)
+
+    def save(name: str) -> None:
+        torch.save({"actor": actor.state_dict(), "critic": critic.state_dict(), "obs_dim": env.obs_dim,
+                    "hidden": args.hidden}, out / name)
+
+    obs, history, start = env.reset(), [], time.perf_counter()
+    goals = conceded = games = 0
+    pool: list = []
+    total = args.script_rounds + args.selfplay_rounds
+    for r in range(1, total + 1):
+        selfplay = r > args.script_rounds
+        if r == args.script_rounds + 1:  # the scripted-only agent is kept; self-play starts
+            save("scripted_only.pt")
+            latest = NetPlayer(copy.deepcopy(actor))
+            pool = [copy.deepcopy(actor)]
+            group = rng.choice(3, size=args.envs, p=[0.3, 0.45, 0.25])  # scripted, latest, older
+            env.opponent = MixedOpponent([bot, latest, latest], group)
+        if selfplay:
+            since = r - args.script_rounds
+            if since % 10 == 0:
+                latest.actor.load_state_dict(actor.state_dict())
+            if since % 40 == 0:
+                pool.append(copy.deepcopy(actor))
+            env.opponent.opponents[2] = NetPlayer(pool[rng.integers(len(pool))])
+
+        for g in optimizer.param_groups:  # smaller steps toward the end
+            g["lr"] = args.lr * (1 - 0.8 * r / total)
+        batch, obs, stats = collect(env, obs, actor, critic, args.steps, gamma=args.gamma)
+        losses = ppo_update(actor, critic, optimizer, **batch, minibatch_size=2048, entropy_coef=args.entropy)
+        goals, conceded, games = goals + stats["goals"], conceded + stats["conceded"], games + stats["games"]
+
+        if r % 25 == 0 or r == total:
+            us, them, _ = play(actor, bot, "kickoff", n_games=200, seed=90_000)
+            row = {"round": r, "phase": "self-play" if selfplay else "scripted",
+                   "train_scored": goals / max(games, 1), "train_conceded": conceded / max(games, 1),
+                   "kickoff_vs_scripted": [us, them], "seconds": round(time.perf_counter() - start), **losses}
+            history.append(row)
+            print(f"round {r:>5} {row['phase']:<9} training: {row['train_scored']:5.1%} for, "
+                  f"{row['train_conceded']:5.1%} against | kickoff vs scripted: {us:5.1%} for, {them:5.1%} against "
+                  f"| {row['seconds']}s", flush=True)
+            goals = conceded = games = 0
+            save("model.pt")
+            record = {"settings": vars(args), "git": git_state(), "history": history}
+            (out / "summary.json").write_text(json.dumps(record, indent=2))
+
+
+if __name__ == "__main__":
+    main()

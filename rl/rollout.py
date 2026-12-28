@@ -39,7 +39,7 @@ def collect(env, obs: np.ndarray, actor, critic, n_steps: int, gamma: float = 0.
     actions = np.zeros((n_steps, B), dtype=np.int64)
     logps, values, rewards, end_values = (np.zeros((n_steps, B)) for _ in range(4))
     ends = np.zeros((n_steps, B), dtype=bool)
-    goals = games = 0
+    goals = conceded = games = 0
 
     for t in range(n_steps):
         x = torch.from_numpy(obs[:, 0].copy())
@@ -56,6 +56,7 @@ def collect(env, obs: np.ndarray, actor, critic, n_steps: int, gamma: float = 0.
             final = torch.from_numpy(info["final_obs"][truncated, 0].copy())
             end_values[t, truncated] = critic(final).squeeze(-1).numpy()
         goals += int((info["scoring_team"] == 0).sum())
+        conceded += int((info["scoring_team"] == 1).sum())
         games += int(ends[t].sum())
 
     last_values = critic(torch.from_numpy(obs[:, 0].copy())).squeeze(-1).numpy()
@@ -66,4 +67,4 @@ def collect(env, obs: np.ndarray, actor, critic, n_steps: int, gamma: float = 0.
 
     batch = {"states": flat(states), "actions": flat(actions, torch.int64), "old_log_probs": flat(logps),
              "advantages": flat(grades), "returns": flat(grades + values)}
-    return batch, obs, {"goals": goals, "games": games}
+    return batch, obs, {"goals": goals, "conceded": conceded, "games": games}
