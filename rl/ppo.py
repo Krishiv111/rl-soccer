@@ -42,22 +42,40 @@ def clipped_policy_loss(new_logp: torch.Tensor, old_logp: torch.Tensor, advantag
 
 
 def ppo_update(actor, critic, optimizer, states, actions, old_log_probs, advantages, returns,
-               epochs: int = 4, eps: float = 0.2) -> None:
+               epochs: int = 4, eps: float = 0.2, minibatch_size: int = 512,
+               entropy_coef: float = 0.01) -> dict:
     """Learn from one batch of games `epochs` times.
 
     actor(states) must return a torch Categorical over the actions; critic(states) one guess
     per state. old_log_probs, advantages and returns are fixed numbers from when the games
-    were played.
+    were played. Returns the average of each loss part, for logging.
     """
+    # grade scaling: average 0, spread 1, so the step size doesn't depend on the reward's size
+    if len(advantages) > 1:
+        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+
+    totals = {"actor": 0.0, "critic": 0.0, "entropy": 0.0}
+    updates = 0
     for _ in range(epochs):
-        dist = actor(states)
-        new_log_probs = dist.log_prob(actions)
-        new_values = critic(states).squeeze(-1)
+        order = torch.randperm(len(states))            # reshuffle every pass
+        for start in range(0, len(states), minibatch_size):
+            i = order[start:start + minibatch_size]    # one small chunk
+            dist = actor(states[i])
+            new_log_probs = dist.log_prob(actions[i])
+            new_values = critic(states[i]).squeeze(-1)
 
-        actor_loss = clipped_policy_loss(new_log_probs, old_log_probs, advantages, eps)
-        critic_loss = F.mse_loss(new_values, returns)
+            actor_loss = clipped_policy_loss(new_log_probs, old_log_probs[i], advantages[i], eps)
+            critic_loss = F.mse_loss(new_values, returns[i])
+            entropy = dist.entropy().mean()            # randomness bonus: subtracted, so rewarded
 
-        loss = actor_loss + 0.5 * critic_loss
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
+            loss = actor_loss + 0.5 * critic_loss - entropy_coef * entropy
+            optimizer.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_([p for g in optimizer.param_groups for p in g["params"]], 0.5)
+            optimizer.step()
+
+            totals["actor"] += actor_loss.item()
+            totals["critic"] += critic_loss.item()
+            totals["entropy"] += entropy.item()
+            updates += 1
+    return {k: v / updates for k, v in totals.items()}
