@@ -60,3 +60,15 @@ def test_update_makes_good_moves_likelier():
     opt = torch.optim.Adam([*actor.parameters(), *critic.parameters()], lr=1e-2)
     ppo_update(actor, critic, opt, x, a, old, adv, torch.zeros(512), minibatch_size=128)
     assert (actor(x).log_prob(a) - old)[a == 0].mean() > 0
+
+
+def test_start_boxes_go_from_close_to_the_real_kickoff():
+    from envs.soccer import STAGES
+    from experiments.train_ppo import EASY, start_boxes
+
+    close, real = start_boxes("empty_goal", 0.0), start_boxes("empty_goal", 1.0)
+    for name in EASY:
+        np.testing.assert_allclose(close[name], EASY[name])
+        if name in STAGES["empty_goal"]:
+            np.testing.assert_allclose(real[name], STAGES["empty_goal"][name])
+    assert close["ball_spawn_x"][0] > start_boxes("empty_goal", 0.5)["ball_spawn_x"][0] > real["ball_spawn_x"][0]

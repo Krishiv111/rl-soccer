@@ -11,15 +11,26 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from dataclasses import replace
 
 import numpy as np
 import torch
 
-from envs.soccer import N_ACTIONS, make_env
+from envs.soccer import N_ACTIONS, STAGES, SoccerConfig, make_env
 from experiments.common import git_state, new_results_dir
 from rl.networks import Actor, Critic
 from rl.ppo import ppo_update
 from rl.rollout import collect
+
+
+# Where kickoffs happen at level 0: player and ball close to the goal we attack.
+EASY = dict(ball_spawn_x=(0.7, 0.8), ball_spawn_y=(-0.2, 0.2), player_spawn_x=(0.4, 0.6), player_spawn_y=(-0.2, 0.2))
+
+
+def start_boxes(stage: str, level: float) -> dict:
+    """Spawn boxes part way from EASY (level 0) to the stage's real kickoff (level 1)."""
+    full = {name: STAGES[stage].get(name, getattr(SoccerConfig(), name)) for name in EASY}
+    return {name: tuple((1 - level) * e + level * f for e, f in zip(EASY[name], full[name])) for name in EASY}
 
 
 @torch.no_grad()
@@ -45,6 +56,9 @@ def main(argv=None) -> None:
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--entropy", type=float, default=0.01)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--start-close", action="store_true",
+                        help="begin near the goal and move back as the scoring rate rises")
+    parser.add_argument("--advance-at", type=float, default=0.7, help="scoring rate that moves the start back")
     args = parser.parse_args(argv)
 
     torch.manual_seed(args.seed)
@@ -56,6 +70,8 @@ def main(argv=None) -> None:
     before = evaluate(args.stage, actor)
     print(f"before training: scored {before['scored']:.0%}, conceded {before['conceded']:.0%}")
 
+    level = 0.0 if args.start_close else 1.0
+    env.cfg = replace(env.cfg, **start_boxes(args.stage, level))
     obs, goals, games, history, start = env.reset(), 0, 0, [], time.perf_counter()
     for r in range(1, args.rounds + 1):
         batch, obs, stats = collect(env, obs, actor, critic, args.steps)
@@ -63,9 +79,13 @@ def main(argv=None) -> None:
         goals, games = goals + stats["goals"], games + stats["games"]
         if r % 10 == 0 or r == args.rounds:
             rate = goals / max(games, 1)
-            history.append({"round": r, "scored": rate, "games": games, **losses})
-            print(f"round {r:>4}: scored in {rate:6.1%} of {games} games | randomness {losses['entropy']:.2f}")
+            history.append({"round": r, "level": level, "scored": rate, "games": games, **losses})
+            print(f"round {r:>4}: level {level:.1f} | scored in {rate:6.1%} of {games} games | "
+                  f"randomness {losses['entropy']:.2f}")
             goals = games = 0
+            if level < 1.0 and rate >= args.advance_at:  # good enough here: start further back
+                level = min(1.0, round(level + 0.1, 2))
+                env.cfg = replace(env.cfg, **start_boxes(args.stage, level))
 
     after = evaluate(args.stage, actor)
     print(f"after training:  scored {after['scored']:.0%}, conceded {after['conceded']:.0%} "
