@@ -18,10 +18,10 @@ GAE, PPO, then self-play.
 ## Status
 
 - [x] Epsilon-greedy bandit on the 10-armed testbed
-- [ ] REINFORCE
-- [ ] Actor-critic (value baseline)
-- [ ] GAE
-- [ ] PPO
+- [x] REINFORCE
+- [x] Actor-critic (value baseline)
+- [x] GAE
+- [x] PPO, scoring on an empty goal (3 seeds, each 100% of 200 new games)
 - [x] Soccer simulator: 2D physics in numpy, many games stepped at once, 60 discrete actions, scripted opponent
 - [ ] PPO beats a scripted player 1v1
 - [ ] Self-play against the latest copy and against a league of past versions
