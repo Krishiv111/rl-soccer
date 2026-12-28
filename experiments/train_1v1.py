@@ -17,7 +17,7 @@ import time
 import numpy as np
 import torch
 
-from envs.opponents import MixedOpponent, NetPlayer
+from envs.opponents import MixedOpponent, NetPlayer, RandomPlayer
 from envs.scenarios import ScenarioEnv
 from envs.scripted import ScriptedPlayer
 from envs.soccer import N_ACTIONS
@@ -40,6 +40,9 @@ def main(argv=None) -> None:
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--entropy", type=float, default=0.01)
     parser.add_argument("--gamma", type=float, default=0.995)
+    parser.add_argument("--resume", help="a model.pt to carry on from")
+    parser.add_argument("--random-share", type=float, default=0.0,
+                        help="share of self-play games against a random player")
     args = parser.parse_args(argv)
 
     torch.manual_seed(args.seed)
@@ -51,6 +54,10 @@ def main(argv=None) -> None:
     bot = ScriptedPlayer()
     env = ScenarioEnv(args.envs, args.seed, opponent=bot)
     actor, critic = Actor(env.obs_dim, N_ACTIONS, args.hidden), Critic(env.obs_dim, args.hidden)
+    if args.resume:
+        saved = torch.load(args.resume)
+        actor.load_state_dict(saved["actor"])
+        critic.load_state_dict(saved["critic"])
     optimizer = torch.optim.Adam([*actor.parameters(), *critic.parameters()], lr=args.lr, eps=1e-5)
 
     def save(name: str) -> None:
@@ -67,8 +74,9 @@ def main(argv=None) -> None:
             save("scripted_only.pt")
             latest = NetPlayer(copy.deepcopy(actor))
             pool = [copy.deepcopy(actor)]
-            group = rng.choice(3, size=args.envs, p=[0.3, 0.45, 0.25])  # scripted, latest, older
-            env.opponent = MixedOpponent([bot, latest, latest], group)
+            keep = 1.0 - args.random_share  # the rest: scripted, latest copy, older copy, random
+            group = rng.choice(4, size=args.envs, p=[0.3 * keep, 0.45 * keep, 0.25 * keep, args.random_share])
+            env.opponent = MixedOpponent([bot, latest, latest, RandomPlayer(args.seed)], group)
         if selfplay:
             since = r - args.script_rounds
             if since % 10 == 0:
