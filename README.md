@@ -25,7 +25,7 @@ GAE, PPO, then self-play.
 - [x] Soccer simulator: 2D physics in numpy, many games stepped at once, 60 discrete actions, scripted opponent
 - [x] PPO beats a scripted player 1v1 (3 seeds: 93-97% of 1,000 kickoffs)
 - [x] Self-play against the latest copy and past versions (not yet compared with latest-only)
-- [ ] 2v2: shared team reward vs individual reward
+- [x] 2v2: shared team reward vs individual reward (3 seeds each; both beat the scripted pair, neither learned to pass)
 - [ ] Teamwork metrics, exploiters and held-out evaluation
 - [ ] Replay viewer and write-up
 
