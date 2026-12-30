@@ -1,11 +1,14 @@
-"""Train a 1v1 agent: first against the scripted player, then by self-play.
+"""Train a 1v1 or 2v2 agent: first against the scripted player, then by self-play.
 
-    uv run python -m experiments.train_1v1 --name s0 --seed 0
+    uv run python -m experiments.train_match --name s0 --seed 0
+    uv run python -m experiments.train_match --team-size 2 --reward team --name team_s0
 
-Games start in a mix of zones (envs/scenarios.py). The reward is only +1 / -1 per goal.
+Games start in a mix of zones (envs/scenarios.py). The reward is only +1 / -1 per goal:
+--reward team gives both teammates the +1, --reward individual only the last to touch it.
+Teammates share one network, each acting from its own view.
 Phase 1 plays the scripted player. Phase 2 (self-play) splits the games between the
 scripted player, a recent copy of the agent, and one older copy from the pool.
-Saves to results/1v1/<name>/.
+Saves to results/1v1/<name>/ or results/2v2/<name>/.
 """
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ import numpy as np
 import torch
 
 from envs.opponents import MixedOpponent, NetPlayer, RandomPlayer
-from envs.scenarios import ScenarioEnv
+from envs.scenarios import REWARDS, ScenarioEnv
 from envs.scripted import ScriptedPlayer
 from envs.soccer import N_ACTIONS
 from experiments.common import ROOT, git_state
@@ -32,6 +35,8 @@ def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--name", required=True)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--team-size", type=int, choices=[1, 2], default=1)
+    parser.add_argument("--reward", choices=sorted(REWARDS), default="team")
     parser.add_argument("--script-rounds", type=int, default=600)
     parser.add_argument("--selfplay-rounds", type=int, default=600)
     parser.add_argument("--envs", type=int, default=256)
@@ -48,11 +53,11 @@ def main(argv=None) -> None:
     torch.manual_seed(args.seed)
     torch.set_num_threads(1)
     rng = np.random.default_rng(args.seed)
-    out = ROOT / "results" / "1v1" / args.name
+    out = ROOT / "results" / f"{args.team_size}v{args.team_size}" / args.name
     out.mkdir(parents=True, exist_ok=True)
 
     bot = ScriptedPlayer()
-    env = ScenarioEnv(args.envs, args.seed, opponent=bot)
+    env = ScenarioEnv(args.envs, args.seed, team_size=args.team_size, opponent=bot, reward_fn=REWARDS[args.reward])
     actor, critic = Actor(env.obs_dim, N_ACTIONS, args.hidden), Critic(env.obs_dim, args.hidden)
     if args.resume:
         saved = torch.load(args.resume)
@@ -62,7 +67,7 @@ def main(argv=None) -> None:
 
     def save(name: str) -> None:
         torch.save({"actor": actor.state_dict(), "critic": critic.state_dict(), "obs_dim": env.obs_dim,
-                    "hidden": args.hidden}, out / name)
+                    "hidden": args.hidden, "team_size": args.team_size}, out / name)
 
     obs, history, start = env.reset(), [], time.perf_counter()
     goals = conceded = games = 0
@@ -92,7 +97,7 @@ def main(argv=None) -> None:
         goals, conceded, games = goals + stats["goals"], conceded + stats["conceded"], games + stats["games"]
 
         if r % 25 == 0 or r == total:
-            us, them, _ = play(actor, bot, "kickoff", n_games=200, seed=90_000)
+            us, them, _ = play(actor, bot, "kickoff", n_games=200, seed=90_000, team_size=args.team_size)
             row = {"round": r, "phase": "self-play" if selfplay else "scripted",
                    "train_scored": goals / max(games, 1), "train_conceded": conceded / max(games, 1),
                    "kickoff_vs_scripted": [us, them], "seconds": round(time.perf_counter() - start), **losses}

@@ -1,4 +1,4 @@
-"""Score a trained 1v1 agent: every zone, against several opponents, 1,000 games each.
+"""Score a trained agent (1v1 or 2v2): every zone, against several opponents, 1,000 games each.
 
     uv run python -m experiments.report_card results/1v1/s0/model.pt --unseen results/1v1/s1/model.pt
 
@@ -29,12 +29,12 @@ def load_actor(path) -> Actor:
 
 
 @torch.no_grad()
-def play(actor, opponent, zone: str, n_games: int = 1000, seed: int = 50_000) -> tuple:
+def play(actor, opponent, zone: str, n_games: int = 1000, seed: int = 50_000, team_size: int = 1) -> tuple:
     """One game per seed. Returns the shares (we score, they score, nobody)."""
-    env = ScenarioEnv(n_games, seed, mix={zone: 1.0}, opponent=opponent)
+    env = ScenarioEnv(n_games, seed, mix={zone: 1.0}, team_size=team_size, opponent=opponent)
     obs, result = env.reset(), np.full(n_games, 9)  # 9 = still playing
     while (result == 9).any():
-        action = actor(torch.from_numpy(obs[:, 0].copy())).sample().numpy()
+        action = actor(torch.from_numpy(obs.copy())).sample().numpy()
         obs, _, terminated, truncated, info = env.step(action)
         done = (terminated | truncated) & (result == 9)
         result[done] = info["scoring_team"][done]
@@ -44,12 +44,13 @@ def play(actor, opponent, zone: str, n_games: int = 1000, seed: int = 50_000) ->
 def report(path, unseen=(), n_games: int = 1000, seed: int = 50_000) -> dict:
     torch.manual_seed(seed)
     actor = load_actor(path)
+    team_size = torch.load(path).get("team_size", 1)
     opponents = {"scripted": ScriptedPlayer(), "keeper (unseen)": Keeper(), "random": RandomPlayer(seed)}
     for other in unseen:
         opponents[f"agent {Path(other).parent.name} (unseen)"] = NetPlayer(load_actor(other))
     card = {}
     for name, opponent in opponents.items():
-        card[name] = {zone: play(actor, opponent, zone, n_games, seed) for zone in ZONES}
+        card[name] = {zone: play(actor, opponent, zone, n_games, seed, team_size) for zone in ZONES}
         print(f"\nvs {name}\n{'':<12}{'we score':>9}{'they score':>12}{'nobody':>8}")
         for zone, (us, them, nobody) in card[name].items():
             print(f"{zone:<12}{us:>9.1%}{them:>12.1%}{nobody:>8.1%}")
