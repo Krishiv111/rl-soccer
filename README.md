@@ -26,6 +26,7 @@ GAE, PPO, then self-play.
 - [x] PPO beats a scripted player 1v1 (3 seeds: 93-97% of 1,000 kickoffs)
 - [x] Self-play against the latest copy and past versions (not yet compared with latest-only)
 - [x] 2v2: shared team reward vs individual reward (3 seeds each; both beat the scripted pair, neither learned to pass)
+- [x] Aimed passing: a drill with a still teammate teaches it (3 seeds), but teams rarely use it from kickoff
 - [ ] Teamwork metrics, exploiters and held-out evaluation
 - [ ] Replay viewer and write-up
 
