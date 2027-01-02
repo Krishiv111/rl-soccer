@@ -27,7 +27,10 @@ Each step (dt seconds of game time)
 4. Friction slows the ball (exponential drag plus a constant rolling friction), then it
    moves. It bounces off players' bodies and off the walls. When its centre crosses a
    goal line inside the opening, the attacking team of that goal scores and the
-   episode ends.
+   episode ends. With `shot_range` set, the goal counts only if that team's last touch
+   was within shot_range of the goal's centre, or the other team kicked the ball in
+   itself; otherwise the goal line acts as a wall. A deflection off a defender doesn't
+   make a long shot count.
 
 The physics is deterministic. Randomness enters only at kickoff, from one random
 generator per game, so game i of a batch plays exactly like a single game seeded with
@@ -183,6 +186,7 @@ class SoccerConfig:
     wall_restitution: float = 0.6        # ball speed kept off a wall (normal part)
     player_restitution: float = 0.4      # ball bouncing off a player's body
     max_touches: int | None = None       # kicks and bumps a player gets before someone else must play; None = no limit
+    shot_range: float | None = None      # goals count only from this close to the goal; None = from anywhere
     # episodes; spawn boxes are fractions of (L/2, W/2) in world coordinates, and
     # team 1 uses team 0's box mirrored through the centre
     max_steps: int = 400
@@ -208,6 +212,8 @@ class SoccerConfig:
             raise ValueError("max_steps must be >= 1")
         if self.max_touches is not None and self.max_touches < 1:
             raise ValueError("max_touches must be >= 1, or None for no limit")
+        if self.shot_range is not None and self.shot_range <= 0:
+            raise ValueError("shot_range must be positive, or None for no limit")
         if self.symmetric_kickoff and self.n_team0 != self.n_team1:
             raise ValueError("symmetric_kickoff needs teams of equal size")
 
@@ -371,6 +377,8 @@ class SoccerEnv:
         self.t = np.zeros(B, dtype=np.int64)
         self.last_touch = np.full(B, -1, dtype=np.int64)
         self.used = np.zeros((B, P), dtype=np.int64)  # touches used since someone else played the ball
+        self.launch = np.zeros((B, 2, 2))  # where the ball was at each team's last touch
+        self.kick_team = np.full(B, -1, dtype=np.int64)  # team of the last kick, -1 if none yet
         self._over = np.ones(B, dtype=bool)  # games that need a reset before stepping
         self._rngs = _game_rngs(seed, B)
 
@@ -390,6 +398,8 @@ class SoccerEnv:
         self.t[mask] = 0
         self.last_touch[mask] = -1
         self.used[mask] = 0
+        self.launch[mask] = 0.0
+        self.kick_team[mask] = -1
         self._over[mask] = False
 
     def _kickoff(self, g: int) -> None:
@@ -552,6 +562,11 @@ class SoccerEnv:
         fresh = (touched[:, :, None] & mates).any(1) | (kicked[:, :, None] & (self.team[:, None] != self.team)).any(1)
         self.used = np.where(fresh, 0, self.used) + touched
 
+        for team in (0, 1):
+            mine = self.team == team
+            self.launch[:, team] = np.where(touched[:, mine].any(1)[:, None], prev_ball, self.launch[:, team])
+            self.kick_team = np.where(kicked[:, mine].any(1), team, self.kick_team)
+
         # 5. walls and goals
         e = cfg.wall_restitution
         out = np.abs(ball[:, 1]) > self._by
@@ -570,6 +585,11 @@ class SoccerEnv:
             frac = (np.sign(ball[:, 0]) * self._hl - prev_ball[:, 0]) / np.where(dx != 0, dx, 1.0)
             y_cross = prev_ball[:, 1] + np.where(crossed, frac, 0.0) * (ball[:, 1] - prev_ball[:, 1])
             goal = crossed & (np.abs(y_cross) < self._ghw)
+            if cfg.shot_range is not None:
+                shooter = np.where(ball[:, 0] > 0, 0, 1)
+                mouth = np.stack([np.sign(ball[:, 0]) * self._hl, np.zeros(B)], 1)
+                shot_from = np.linalg.norm(self.launch[np.arange(B), shooter] - mouth, axis=1)
+                goal &= (shot_from <= cfg.shot_range) | (self.kick_team == 1 - shooter)
             # bounce off the end wall unless it's a goal or the ball is still entering the mouth
             bounce = past & ~goal & (crossed | (np.abs(ball[:, 1]) >= self._ghw))
             ball[:, 0] = np.where(bounce, np.sign(ball[:, 0]) * (2 * self._bx - ax), ball[:, 0])

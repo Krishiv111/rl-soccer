@@ -75,7 +75,8 @@ def drive(reward_fn, script):
     """Feed hand-written touches through a reward on one fake 2v2 game. Each step is
     (kicker or None, toucher or None, ball x before the step, scoring team). Headings face sideways."""
     env = SimpleNamespace(n_envs=1, n_players=4, team=ENV.team, team_sign=np.array([1.0, 1.0, -1.0, -1.0]),
-                          t=np.array([0]), heading=np.full((1, 4), np.pi / 2), _hl=6.0, _ghw=1.25)
+                          t=np.array([0]), heading=np.full((1, 4), np.pi / 2), _hl=6.0, _ghw=1.25,
+                          cfg=SimpleNamespace(shot_range=None))
     last, out = -1, []
     for kicker, toucher, x, scored in script:
         env.t = env.t + 1
@@ -135,3 +136,32 @@ def test_a_grown_network_plays_the_same_and_works_against_three():
     a = NetPlayer(big).act(two, [0, 1])
     torch.manual_seed(0)
     assert (a == NetPlayer(small).act(two, [0, 1])).all()
+
+
+def test_planner_passing_ban_and_relay_tracker():
+    from envs.planner import Planner, RelayTracker
+
+    def relays(passing):
+        team = Planner(passing, plans=16, horizon=20)
+        seen = []
+        env = ScenarioEnv(12, 3, mix={"pass_on": 1.0}, team_size=2, max_touches=2, shot_range=3.0,
+                          opponent=ScriptedPlayer(), auto_reset=False,
+                          reward_fn=lambda e, i: seen.append(team.saw(e, i)) or np.zeros((12, 4)))
+        env.reset()
+        before = env._rngs[0].bit_generator.state
+        for _ in range(30):
+            env.step(team.act(env, [0, 1]))
+            env._over[:] = False
+        assert env._rngs[0].bit_generator.state == before  # imagining doesn't touch the real game
+        return int((np.array(seen) == 0).sum())
+
+    assert relays("no") < relays("yes")
+
+    tracker, team = RelayTracker(1), np.array([0, 0, 1, 1])
+    def event(who, kick, ball):
+        one = np.arange(4)[None] == who
+        return tracker.update(team, {"last_touch": np.array([who]), "touched": one, "kicked": one & kick,
+                                     "prev_ball_pos": np.array([[ball, 0.0]])})[0]
+    assert event(0, True, 0.0) == -1 and event(1, False, 2.0) == 0    # kicked to the teammate
+    assert event(0, True, 0.0) == -1 and event(1, False, 0.5) == -1   # too short: a bump
+    assert event(0, True, 0.0) == -1 and event(2, False, 2.0) == -1 and event(1, True, 4.0) == -1  # stolen first

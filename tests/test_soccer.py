@@ -454,3 +454,30 @@ def test_touch_limit_by_hand():
     assert put(0) == 0.0 and bump(1) and put(0) == 1.0  # and so does any touch by a teammate
     do(0), env.reset()
     assert put(0) == 1.0                                # a new game starts fresh
+
+
+def test_shot_range_by_hand():
+    from envs.soccer import SoccerConfig, SoccerEnv, encode_action
+    idle, hard = encode_action(0, 1, 0), encode_action(0, 1, 3)
+
+    def shoot(ball_x, heading, who=0, shot_range=3.0, steps=25, defender=(-5.0, 3.0)):
+        """Player `who` kicks hard from ball_x. Returns the scoring team, -1 if no goal."""
+        env = SoccerEnv(SoccerConfig(n_team0=1, n_team1=1, shot_range=shot_range), 1, 0, auto_reset=False)
+        env.reset()
+        env.pos[0] = [[-5.0, -3.0], defender]
+        env.pos[0, who] = [ball_x - 0.55 * np.cos(heading), 0]
+        env.vel[0], env.heading[0], env.heading[0, who] = 0, 0, heading
+        env.ball_pos[0], env.ball_vel[0] = [ball_x, 0], 0
+        for k in range(steps):
+            acts = np.full((1, 2), idle)
+            acts[0, who] = hard if k == 0 else idle
+            *_, done, _, info = env.step(acts)
+            if done[0]:
+                return info["scoring_team"][0]
+        assert abs(env.ball_pos[0, 0]) < env._hl  # it came back off the goal line
+        return -1
+
+    assert shoot(3.5, 0.0) == 0                       # close enough
+    assert shoot(1.5, 0.0) == -1                      # too far: the goal line is a wall
+    assert shoot(1.5, 0.0, shot_range=None) == 0      # no rule: fine from anywhere
+    assert shoot(1.5, 0.0, who=1, defender=(0, 0)) == 0  # an own goal counts from anywhere

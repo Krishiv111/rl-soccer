@@ -3,7 +3,8 @@
 A pass: a player kicks the ball and the next player to touch it is their teammate, when
     - the ball travelled at least MIN_TRAVEL (closer than that is a bump),
     - it didn't bounce off a wall on the way (that could be luck), and
-    - the kick wasn't heading into the goal they attack (that's a shot, and a rebound).
+    - the kick wasn't heading into the goal they attack (that's a shot, and a rebound), unless
+      it was too far out for a goal to count (SoccerConfig.shot_range).
 An opponent's touch in between always breaks it.
 """
 from __future__ import annotations
@@ -57,6 +58,9 @@ class PassTracker:
         k = np.maximum(self.kicker, 0)
         h = env.heading[np.arange(B), k]
         shot = is_shot(env, self.spot, np.stack([np.cos(h), np.sin(h)], 1), env.team_sign[k])
+        if env.cfg.shot_range is not None:
+            goal = np.stack([env.team_sign[k] * env._hl, np.zeros(B)], 1)
+            shot &= np.linalg.norm(self.spot - goal, axis=1) <= env.cfg.shot_range
         self.spoiled = np.where(kicked, shot, self.spoiled | info["wall_bounce"])
 
 

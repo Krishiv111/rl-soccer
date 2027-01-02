@@ -133,7 +133,7 @@ def aim_check(team, opponent, n_moments: int = 4000, seed: int = 61_000, max_wai
             "error": float(1.96 * np.sqrt((a * (1 - a) + b * (1 - b)) / n))}
 
 
-STATE = ("pos", "vel", "heading", "ball_pos", "ball_vel", "used")
+STATE = ("pos", "vel", "heading", "ball_pos", "ball_vel", "used", "launch", "kick_team")
 
 
 def replay_check(team, opponent, n_passes: int = 300, copies: int = 10, rewind: int = 5, window: int = 10,
