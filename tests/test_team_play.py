@@ -49,3 +49,23 @@ def test_both_teammates_are_collected_with_their_own_rewards():
 def test_pass_counting_on_real_games():
     r = count_passes(ScriptedPlayer(), ScriptedPlayer(), n_games=100)
     assert 0 <= r["completed"] <= 1 and r["passes_per_game"] >= 0 and 0 < r["scored"] < 1
+
+
+def test_aim_check_tells_a_real_passer_from_players_who_ignore_their_teammate():
+    from envs.opponents import RandomPlayer
+    from experiments.passing import Passer, aim_check
+
+    passer = aim_check(Passer(), ScriptedPlayer(), n_moments=1000)
+    assert passer["gap"] > 0.5, passer
+    for ignores_mate in (ScriptedPlayer(), RandomPlayer(0)):
+        r = aim_check(ignores_mate, ScriptedPlayer(), n_moments=1000)
+        assert abs(r["gap"]) < r["error"] + 0.03, r
+
+
+def test_is_shot():
+    from experiments.passing import is_shot
+
+    env = ScenarioEnv(3, seed=0, team_size=2, opponent=ScriptedPlayer())
+    ball = np.zeros((3, 2))
+    straight, backwards, wide = [1.0, 0.0], [-1.0, 0.0], [1.0, 1.0]
+    assert is_shot(env, ball, np.array([straight, backwards, wide])).tolist() == [True, False, False]
