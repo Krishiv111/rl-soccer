@@ -11,7 +11,7 @@ feet in half the games; in the other half the ball is loose.
 In 2v2 the ball is always loose, and all four players start at random spots around it.
 One more zone is for 2v2 only:
 
-    pass_on     we have the ball at our feet, an opponent blocks the way to goal, and the
+    pass_on     we have the ball close by (facing any way), an opponent blocks the way to goal, and the
                 teammate is open further up the field
 """
 from __future__ import annotations
@@ -130,7 +130,6 @@ class ScenarioEnv(SoccerEnv):
         order = rng.permutation(2)  # either teammate can be the one with the ball
         self.pos[g, order], self.pos[g, 2:] = pos[:2], pos[2:]
         self.heading[g] = rng.uniform(-np.pi, np.pi, 4)
-        self.heading[g, order[0]] = (a + rng.uniform(-0.8, 0.8) + np.pi) % (2 * np.pi) - np.pi
         self.vel[g], self.ball_pos[g], self.ball_vel[g] = 0.0, ball, 0.0
 
 

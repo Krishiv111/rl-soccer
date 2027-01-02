@@ -60,26 +60,18 @@ class PassTracker:
         self.spoiled = np.where(kicked, shot, self.spoiled | info["wall_bounce"])
 
 
-class AssistReward:
-    """A goal is worth +1 to both teammates after a pass, `solo` without one. Conceding costs 1."""
+class PassReward:
+    """The team reward, changed so that passing pays.
 
-    def __init__(self, solo: float = 0.25) -> None:
-        self.solo, self.tracker = solo, None
+    Args:
+        solo: what a goal is worth to the scoring team without a pass in the build-up (1 after one).
+        bonus: paid to both teammates for their team's first pass of each game. Only the
+            first, so it can't be farmed by passing back and forth.
+    Conceding always costs 1.
+    """
 
-    def __call__(self, env: SoccerEnv, info: dict) -> np.ndarray:
-        if self.tracker is None:
-            self.tracker = PassTracker(env.n_envs)
-        self.tracker.update(env, info)
-        shared = sparse_goal_reward(env, info)
-        assisted = self.tracker.buildup == info["scoring_team"]
-        return np.where((shared > 0) & ~assisted[:, None], self.solo, shared)
-
-
-class FirstPassReward:
-    """The team reward, plus `bonus` to both teammates for their team's first pass of each game."""
-
-    def __init__(self, bonus: float = 0.3) -> None:
-        self.bonus, self.tracker = bonus, None
+    def __init__(self, solo: float = 1.0, bonus: float = 0.0) -> None:
+        self.solo, self.bonus, self.tracker = solo, bonus, None
 
     def __call__(self, env: SoccerEnv, info: dict) -> np.ndarray:
         if self.tracker is None:
@@ -87,9 +79,11 @@ class FirstPassReward:
             self.paid = np.zeros((env.n_envs, 2), bool)
         self.paid[env.t == 1] = False
         self.tracker.update(env, info)
+        shared = sparse_goal_reward(env, info)
+        assisted = self.tracker.buildup == info["scoring_team"]
+        reward = np.where((shared > 0) & ~assisted[:, None], self.solo, shared)
         g = np.flatnonzero(self.tracker.passed >= 0)
         first = g[~self.paid[g, self.tracker.passed[g]]]
-        reward = sparse_goal_reward(env, info)
         reward[first] += self.bonus * (env.team[None, :] == self.tracker.passed[first, None])
         self.paid[first, self.tracker.passed[first]] = True
         return reward

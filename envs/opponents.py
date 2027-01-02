@@ -63,6 +63,13 @@ class Keeper:
         return np.where(near, self.attack.act(env, players), hold)
 
 
+class StandStill:
+    """An opponent that only gets in the way, for drills."""
+
+    def act(self, env: SoccerEnv, players) -> np.ndarray:
+        return np.full((env.n_envs, len(players)), (STAY * N_TURNS + TURN_NONE) * N_KICKS + NO_KICK)
+
+
 class RandomPlayer:
     def __init__(self, seed: int = 0) -> None:
         self.rng = np.random.default_rng(seed)

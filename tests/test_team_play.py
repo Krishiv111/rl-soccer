@@ -88,13 +88,13 @@ def drive(reward_fn, script):
 
 
 def test_pass_rewards_by_hand():
-    from envs.passes import AssistReward, FirstPassReward
+    from envs.passes import PassReward
 
     good = [(0, 0, 0.0, -1), (None, None, 1.0, -1), (1, 1, 2.0, -1), (None, None, 3.0, 0)]
     bump = [(0, 0, 0.0, -1), (1, 1, 0.5, -1), (None, None, 3.0, 0)]
     broken = [(0, 0, 0.0, -1), (1, 1, 2.0, -1), (None, 2, 3.0, -1), (None, None, 3.0, 0)]
-    assert drive(AssistReward(0.25), good)[-1] == [1, 1, -1, -1]
-    assert drive(AssistReward(0.25), bump)[-1] == [0.25, 0.25, -1, -1]
-    assert drive(AssistReward(0.25), broken)[-1] == [0.25, 0.25, -1, -1], "an opponent touch ends the move"
+    assert drive(PassReward(solo=0.25), good)[-1] == [1, 1, -1, -1]
+    assert drive(PassReward(solo=0.25), bump)[-1] == [0.25, 0.25, -1, -1]
+    assert drive(PassReward(solo=0.25), broken)[-1] == [0.25, 0.25, -1, -1], "an opponent touch ends the move"
     twice = [(0, 0, 0.0, -1), (1, 1, 2.0, -1), (0, 0, 4.0, -1)]
-    assert [r[0] for r in drive(FirstPassReward(0.3), twice)] == [0, 0.3, 0], "only the first pass pays"
+    assert [r[0] for r in drive(PassReward(bonus=0.3), twice)] == [0, 0.3, 0], "only the first pass pays"

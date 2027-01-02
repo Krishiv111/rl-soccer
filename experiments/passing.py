@@ -20,7 +20,7 @@ import numpy as np
 import torch
 
 from envs.passes import PassTracker
-from envs.opponents import NetPlayer, RandomPlayer
+from envs.opponents import NetPlayer, RandomPlayer, StandStill
 from envs.scenarios import ScenarioEnv
 from envs.scripted import ScriptedPlayer
 from envs.soccer import FORWARD, MEDIUM, N_KICKS, N_TURNS, NO_KICK, STAY, TURN_LEFT, TURN_NONE, TURN_RIGHT, _wrap, sparse_goal_reward
@@ -134,15 +134,17 @@ def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("models", type=Path, nargs="+")
     parser.add_argument("--games", type=int, default=1000)
+    parser.add_argument("--opponent", choices=["scripted", "still"], default="scripted")
     args = parser.parse_args(argv)
     torch.set_num_threads(1)
     torch.manual_seed(0)
+    opponent = {"scripted": ScriptedPlayer(), "still": StandStill()}[args.opponent]
     teams = {p.parent.name: NetPlayer(load_actor(p)) for p in args.models}
     teams.update({"scripted pair": ScriptedPlayer(), "random pair": RandomPlayer(1), "always passes": Passer()})
     print(f"{'team':<15}{'passes/game':>12}{'completed':>10}{'scored':>8}{'from a pass':>12}"
           f"{'at teammate':>13}{'at nobody':>10}{'gap':>14}")
     for name, team in teams.items():
-        r, aim = count_passes(team, ScriptedPlayer(), args.games), aim_check(team, ScriptedPlayer())
+        r, aim = count_passes(team, opponent, args.games), aim_check(team, opponent)
         print(f"{name:<15}{r['passes_per_game']:>12.3f}{r['completed']:>10.1%}{r['scored']:>8.0%}"
               f"{r['goals_from_a_pass']:>12.1%}{aim['at_mate']:>13.1%}{aim['at_nobody']:>10.1%}"
               f"{aim['gap']:>+8.1%} ±{aim['error']:.1%}", flush=True)
