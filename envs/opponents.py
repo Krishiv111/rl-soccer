@@ -5,19 +5,44 @@ import numpy as np
 import torch
 
 from envs.scripted import ScriptedPlayer
-from envs.soccer import (FORWARD, N_ACTIONS, N_KICKS, N_TURNS, NO_KICK, STAY, TURN_LEFT, TURN_NONE,
+from envs.soccer import (FORWARD, N_ACTIONS, N_KICKS, N_TURNS, NO_KICK, OBS_FIXED, STAY, TURN_LEFT, TURN_NONE,
                          TURN_RIGHT, SoccerEnv, _wrap)
 
 
+def slots_of(obs_dim: int) -> tuple:
+    """(teammate slots, opponent slots) of a network that reads obs_dim numbers."""
+    return {20: (0, 1), 30: (1, 2), 40: (2, 3)}[obs_dim]
+
+
+def kept_columns(small: int, big: int) -> np.ndarray:
+    """Where a `small` observation sits inside a `big` one: same start, fewer player slots."""
+    (m, o), (M, _) = slots_of(small), slots_of(big)
+    return np.r_[0:OBS_FIXED + 5 * m, OBS_FIXED + 5 * M:OBS_FIXED + 5 * (M + o)]
+
+
 class NetPlayer:
-    """A trained (or half-trained) policy network playing any seat."""
+    """A trained (or half-trained) policy network playing any seat. In a game with more players
+    than it was trained with, it doesn't see the extra ones."""
 
     def __init__(self, actor) -> None:
         self.actor = actor
 
     @torch.no_grad()
     def act(self, env: SoccerEnv, players, games=slice(None)) -> np.ndarray:
-        return self.actor(torch.from_numpy(env.observe(players)[games])).sample().numpy()
+        obs = env.observe(players)[games]
+        size = self.actor.net[0].in_features
+        if size != obs.shape[-1]:
+            obs = np.ascontiguousarray(obs[..., kept_columns(size, obs.shape[-1])])
+        return self.actor(torch.from_numpy(obs)).sample().numpy()
+
+
+def grow_input(weights: dict, small: int, big: int) -> dict:
+    """A saved network that reads `small` numbers, rebuilt to read `big`. The new inputs start with
+    weight 0, so at first it plays exactly as before."""
+    old = weights["net.0.weight"]
+    new = torch.zeros(old.shape[0], big)
+    new[:, kept_columns(small, big)] = old
+    return {**weights, "net.0.weight": new}
 
 
 class MixedOpponent:

@@ -29,9 +29,11 @@ def load_actor(path) -> Actor:
 
 
 @torch.no_grad()
-def play(actor, opponent, zone: str, n_games: int = 1000, seed: int = 50_000, team_size: int = 1) -> tuple:
+def play(actor, opponent, zone: str, n_games: int = 1000, seed: int = 50_000, team_size: int = 1,
+         n_opponents: int | None = None) -> tuple:
     """One game per seed. Returns the shares (we score, they score, nobody)."""
-    env = ScenarioEnv(n_games, seed, mix={zone: 1.0}, team_size=team_size, opponent=opponent)
+    env = ScenarioEnv(n_games, seed, mix={zone: 1.0}, team_size=team_size, n_opponents=n_opponents,
+                      opponent=opponent)
     obs, result = env.reset(), np.full(n_games, 9)  # 9 = still playing
     while (result == 9).any():
         action = actor(torch.from_numpy(obs.copy())).sample().numpy()

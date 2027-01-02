@@ -107,3 +107,25 @@ def test_replay_check_tells_a_real_passer_from_players_who_ignore_their_teammate
     assert passer["gap"] > 0.4 and passer["follow"] > 0.15, passer
     ignores = replay_check(ScriptedPlayer(), ScriptedPlayer(), n_passes=100)
     assert ignores["passes"] < 20 or abs(ignores["gap"]) < ignores["error"] + 0.03, ignores
+
+
+def test_a_grown_network_plays_the_same_and_works_against_three():
+    from envs.opponents import NetPlayer, grow_input
+    from envs.soccer import N_ACTIONS
+    from rl.networks import Actor
+
+    small = Actor(30, N_ACTIONS, 16)
+    torch.nn.init.normal_(small.net[4].weight)
+    env = ScenarioEnv(8, 0, mix={"kickoff": 0.5, "pass_on": 0.5}, team_size=2, n_opponents=3,
+                      opponent=NetPlayer(small))
+    obs = env.reset()
+    assert obs.shape == (8, 2, 40)
+    big = Actor(40, N_ACTIONS, 16)
+    big.load_state_dict(grow_input(small.state_dict(), 30, 40))
+    layout = env.obs_layout
+    cols = np.r_[0:15, layout["mate0"], layout["opp0"], layout["opp1"]]
+    assert torch.allclose(big(torch.from_numpy(obs)).logits, small(torch.from_numpy(obs[..., cols])).logits)
+    obs[..., layout["opp2"]] += 1  # the new defender doesn't change anything yet
+    assert torch.allclose(big(torch.from_numpy(obs)).logits, small(torch.from_numpy(obs[..., cols])).logits)
+    for _ in range(30):
+        env.step(NetPlayer(small).act(env, [0, 1]))

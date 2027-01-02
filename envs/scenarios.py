@@ -28,16 +28,19 @@ TRAIN_MIX = {"our_box": 0.3, "midfield": 0.3, "their_box": 0.2, "kickoff": 0.2}
 
 class ScenarioEnv(SoccerEnv):
     """A SoccerEnv (1v1, or 2v2 with team_size=2) whose games start in zones drawn from `mix` (zone -> probability).
+    n_opponents can outnumber us (default: team_size).
     `zone` holds each running game's zone, as an index into ZONES."""
 
     def __init__(self, n_envs: int, seed=0, *, mix: dict | None = None, team_size: int = 1,
+                 n_opponents: int | None = None,
                  controlled=None, opponent=None, **kw) -> None:
         mix = TRAIN_MIX if mix is None else mix
         if set(mix) - set(ZONES) or abs(sum(mix.values()) - 1) > 1e-9:
             raise ValueError(f"mix must give probabilities over {ZONES} that sum to 1, got {mix}")
         self.weights = np.array([mix.get(z, 0.0) for z in ZONES])
         self.zone = np.zeros(n_envs, dtype=np.int64)
-        cfg = replace(SoccerConfig(), **{**STAGES["1v1"], "n_team0": team_size, "n_team1": team_size})
+        cfg = replace(SoccerConfig(), **{**STAGES["1v1"], "n_team0": team_size,
+                                        "n_team1": n_opponents or team_size})
         controlled = list(range(team_size)) if controlled is None else list(controlled)
         super().__init__(cfg, n_envs, seed, controlled=controlled, opponent=opponent, **kw)
 
@@ -116,13 +119,13 @@ class ScenarioEnv(SoccerEnv):
             mate = ball + rng.uniform(2.0, 4.0) * to_mate
             passer = ball - 0.6 * to_mate
             blocker = ball + rng.uniform(0.9, 1.8) * goal
-            other = ball + rng.uniform(-4, 4, 2)
-            pos = np.stack([passer, mate, blocker, other])
-            t = np.clip((other - ball) @ to_mate, 0, 4)  # keep the passing lane open
-            lane = np.linalg.norm(other - ball - t * to_mate)
-            pairs = np.linalg.norm(pos[:, None] - pos[None], axis=-1)[np.triu_indices(4, 1)]
-            if (pairs.min() >= 2 * cfg.player_radius + 0.1 and lane > 1.2 and np.linalg.norm(other - mate) > 1.5
-                    and np.linalg.norm(other - ball) > 1.5
+            others = ball + rng.uniform(-4, 4, (self.n_players - 3, 2))
+            pos = np.concatenate([[passer, mate, blocker], others])
+            t = np.clip((others - ball) @ to_mate, 0, 4)[:, None]  # keep the passing lane open
+            lane = np.linalg.norm(others - ball - t * to_mate, axis=1).min()
+            pairs = np.linalg.norm(pos[:, None] - pos[None], axis=-1)[np.triu_indices(self.n_players, 1)]
+            if (pairs.min() >= 2 * cfg.player_radius + 0.1 and lane > 1.2 and np.linalg.norm(others - mate, axis=1).min() > 1.5
+                    and np.linalg.norm(others - ball, axis=1).min() > 1.5
                     and (np.abs(pos) <= lim).all() and (np.abs(pos).sum(1) <= self._pc).all()):
                 break
         else:
@@ -130,7 +133,7 @@ class ScenarioEnv(SoccerEnv):
         # either teammate can have the ball, unless we only control one: then it's always that one
         order = rng.permutation(2) if len(self.controlled) == 2 else np.array([0, 1])
         self.pos[g, order], self.pos[g, 2:] = pos[:2], pos[2:]
-        self.heading[g] = rng.uniform(-np.pi, np.pi, 4)
+        self.heading[g] = rng.uniform(-np.pi, np.pi, self.n_players)
         self.vel[g], self.ball_pos[g], self.ball_vel[g] = 0.0, ball, 0.0
 
 

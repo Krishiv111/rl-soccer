@@ -21,13 +21,13 @@ from dataclasses import replace
 import numpy as np
 import torch
 
-from envs.opponents import MixedOpponent, NetPlayer, RandomPlayer, StandStill
+from envs.opponents import MixedOpponent, NetPlayer, RandomPlayer, StandStill, grow_input
 from envs.passes import PassReward
 from envs.scenarios import REWARDS, TRAIN_MIX, ScenarioEnv
 from envs.scripted import ScriptedPlayer
 from envs.soccer import N_ACTIONS
 from experiments.common import ROOT, git_state
-from experiments.report_card import play
+from experiments.report_card import load_actor, play
 from rl.networks import Actor, Critic
 from rl.ppo import ppo_update
 from rl.rollout import collect
@@ -43,6 +43,9 @@ def main(argv=None) -> None:
     parser.add_argument("--pass-bonus", type=float, default=0.0, help="2v2: paid for a team's first pass of each game")
     parser.add_argument("--first-opponent", choices=["scripted", "random", "still"], default="scripted",
                         help="who phase 1 plays")
+    parser.add_argument("--n-opponents", type=int, choices=[2, 3], default=2, help="2v2: defenders to play against")
+    parser.add_argument("--defenders", nargs="*", default=[],
+                        help="trained model.pt files to play against, mixed with 10%% scripted and 10%% random play")
     parser.add_argument("--aim-drill", action="store_true",
                         help="2v2: control one player; the teammate and opponents stand still, games last 40 steps")
     parser.add_argument("--pass-starts", type=float, default=0.0, help="share of 2v2 games that start with a pass on")
@@ -73,9 +76,17 @@ def main(argv=None) -> None:
         if args.team_size != 2 or args.reward != "team":
             parser.error("--solo-goal and --pass-bonus need --team-size 2 --reward team")
         reward_fn = PassReward(args.solo_goal, args.pass_bonus)
+    if args.team_size == 1:
+        args.n_opponents = 1
+    if (args.defenders or args.n_opponents == 3) and (args.selfplay_rounds or args.aim_mix):
+        parser.error("--defenders and --n-opponents 3 need --selfplay-rounds 0 and no --aim-mix")
     first = {"scripted": bot, "random": RandomPlayer(args.seed), "still": StandStill()}[args.first_opponent]
+    if args.defenders:
+        nets = [NetPlayer(load_actor(p)) for p in args.defenders]
+        share = [0.1, 0.1] + [0.8 / len(nets)] * len(nets)
+        first = MixedOpponent([bot, RandomPlayer(args.seed), *nets], rng.choice(len(share), args.envs, p=share))
     mix = {z: w * (1 - args.pass_starts) for z, w in TRAIN_MIX.items()} | {"pass_on": args.pass_starts}
-    env = ScenarioEnv(args.envs, args.seed, team_size=args.team_size, opponent=first, reward_fn=reward_fn, mix=mix,
+    env = ScenarioEnv(args.envs, args.seed, team_size=args.team_size, n_opponents=args.n_opponents, opponent=first, reward_fn=reward_fn, mix=mix,
                       controlled=[0] if args.aim_drill else None)
     drill = None
     if args.aim_mix:
@@ -88,8 +99,11 @@ def main(argv=None) -> None:
     actor, critic = Actor(env.obs_dim, N_ACTIONS, args.hidden), Critic(env.obs_dim, args.hidden)
     if args.resume:
         saved = torch.load(args.resume)
-        actor.load_state_dict(saved["actor"])
-        critic.load_state_dict(saved["critic"])
+        for net, part in ((actor, "actor"), (critic, "critic")):
+            weights = saved[part]
+            if saved["obs_dim"] != env.obs_dim:
+                weights = grow_input(weights, saved["obs_dim"], env.obs_dim)
+            net.load_state_dict(weights)
     optimizer = torch.optim.Adam([*actor.parameters(), *critic.parameters()], lr=args.lr, eps=1e-5)
 
     def save(name: str) -> None:
@@ -127,7 +141,8 @@ def main(argv=None) -> None:
         goals, conceded, games = goals + stats["goals"], conceded + stats["conceded"], games + stats["games"]
 
         if r % 25 == 0 or r == total:
-            us, them, _ = play(actor, bot, "kickoff", n_games=200, seed=90_000, team_size=args.team_size)
+            us, them, _ = play(actor, bot, "kickoff", n_games=200, seed=90_000, team_size=args.team_size,
+                               n_opponents=args.n_opponents)
             row = {"round": r, "phase": "self-play" if selfplay else "scripted",
                    "train_scored": goals / max(games, 1), "train_conceded": conceded / max(games, 1),
                    "kickoff_vs_scripted": [us, them], "seconds": round(time.perf_counter() - start), **losses}
