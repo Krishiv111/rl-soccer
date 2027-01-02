@@ -46,7 +46,7 @@ class Passer:
         return (np.where(reach, STAY, FORWARD) * N_TURNS + turn) * N_KICKS + kick
 
 
-def count_passes(team, opponent, n_games: int = 1000, seed: int = 60_000, zone: str = "kickoff", n_opponents: int = 2) -> dict:
+def count_passes(team, opponent, n_games: int = 1000, seed: int = 60_000, zone: str = "kickoff", n_opponents: int = 2, max_touches: int | None = None) -> dict:
     """Play one game per seed with `team` (anything with act) as team 0; per-game numbers."""
     tracker = PassTracker(n_games)
 
@@ -55,7 +55,7 @@ def count_passes(team, opponent, n_games: int = 1000, seed: int = 60_000, zone: 
         info.update(passed=tracker.passed, lost=tracker.lost, buildup=tracker.buildup)
         return sparse_goal_reward(env, info)
 
-    env = ScenarioEnv(n_games, seed, mix={zone: 1.0}, team_size=2, n_opponents=n_opponents, opponent=opponent, reward_fn=follow)
+    env = ScenarioEnv(n_games, seed, mix={zone: 1.0}, team_size=2, n_opponents=n_opponents, max_touches=max_touches, opponent=opponent, reward_fn=follow)
     env.reset()
     over = np.zeros(n_games, bool)
     passes = lost = goals = assists = 0
@@ -93,17 +93,17 @@ def _random_spots(env, anchor: np.ndarray, rng) -> np.ndarray:
 
 
 def aim_check(team, opponent, n_moments: int = 4000, seed: int = 61_000, max_wait: int = 10,
-              n_opponents: int = 2) -> dict:
+              n_opponents: int = 2, max_touches: int | None = None) -> dict:
     """Do kicks follow the teammate when we move them? See the module docstring."""
     rng = np.random.default_rng(seed)
-    env = ScenarioEnv(500, seed, team_size=2, n_opponents=n_opponents, opponent=opponent)
+    env = ScenarioEnv(500, seed, team_size=2, n_opponents=n_opponents, max_touches=max_touches, opponent=opponent)
     env.reset()
     saved, who, had = [], [], np.zeros((500, 2), bool)
     while sum(len(w) for w in who) < n_moments:  # moments when a player has just reached the ball
         d = env.ball_pos[:, None] - env.pos[:, :2]
         can = np.linalg.norm(d, axis=-1) <= env._reach
         g, p = np.nonzero(can & ~had)
-        saved.append({k: getattr(env, k)[g].copy() for k in ("pos", "vel", "heading", "ball_pos", "ball_vel")})
+        saved.append({k: getattr(env, k)[g].copy() for k in STATE})
         who.append(p)
         had = can
         *_, te, tr, _ = env.step(team.act(env, [0, 1]))
@@ -111,7 +111,7 @@ def aim_check(team, opponent, n_moments: int = 4000, seed: int = 61_000, max_wai
     src = {k: np.concatenate([m[k] for m in saved])[:n_moments] for k in saved[0]}
     me = np.concatenate(who)[:n_moments]
     rows = np.arange(n_moments)
-    test = ScenarioEnv(n_moments, seed + 1, team_size=2, n_opponents=n_opponents, opponent=opponent)
+    test = ScenarioEnv(n_moments, seed + 1, team_size=2, n_opponents=n_opponents, max_touches=max_touches, opponent=opponent)
     test.reset()
     _place(test, src, rows)
     real, nobody = (_random_spots(test, test.pos[rows, me], rng) for _ in range(2))
@@ -133,12 +133,12 @@ def aim_check(team, opponent, n_moments: int = 4000, seed: int = 61_000, max_wai
             "error": float(1.96 * np.sqrt((a * (1 - a) + b * (1 - b)) / n))}
 
 
-STATE = ("pos", "vel", "heading", "ball_pos", "ball_vel")
+STATE = ("pos", "vel", "heading", "ball_pos", "ball_vel", "used")
 
 
 def replay_check(team, opponent, n_passes: int = 300, copies: int = 10, rewind: int = 5, window: int = 10,
                  zone: str = "pass_on", seed: int = 62_000, max_steps: int = 6000,
-                 n_opponents: int = 2) -> dict:
+                 n_opponents: int = 2, max_touches: int | None = None) -> dict:
     """Rewind to `rewind` steps before real passes and play on, with the teammate left where it
     was ("stays") and moved to a random spot ("moved"). Each is the share of replays where the
     passer kicks within 20 degrees of the teammate's ORIGINAL spot. If the pass was meant for
@@ -158,7 +158,7 @@ def replay_check(team, opponent, n_passes: int = 300, copies: int = 10, rewind: 
         info["passed"] = tracker.passed
         return sparse_goal_reward(env, info)
 
-    env = ScenarioEnv(500, seed, mix={zone: 1.0}, team_size=2, n_opponents=n_opponents, opponent=opponent, reward_fn=follow)
+    env = ScenarioEnv(500, seed, mix={zone: 1.0}, team_size=2, n_opponents=n_opponents, max_touches=max_touches, opponent=opponent, reward_fn=follow)
     env.reset()
     past, src, who, target = [], [], [], []
     pending = {"g": np.zeros(500, bool), "p": np.zeros(500, int), "mate": np.zeros((500, 2))}
@@ -192,7 +192,7 @@ def replay_check(team, opponent, n_passes: int = 300, copies: int = 10, rewind: 
     rows, hits, hits_new = np.arange(n * copies), [], []
     new_spot = None
     for move in (True, False):
-        test = ScenarioEnv(len(rows), seed + 1, team_size=2, n_opponents=n_opponents, opponent=opponent)
+        test = ScenarioEnv(len(rows), seed + 1, team_size=2, n_opponents=n_opponents, max_touches=max_touches, opponent=opponent)
         test.reset()
         _place(test, src, rows)
         if move:

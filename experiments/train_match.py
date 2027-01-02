@@ -44,6 +44,7 @@ def main(argv=None) -> None:
     parser.add_argument("--first-opponent", choices=["scripted", "random", "still"], default="scripted",
                         help="who phase 1 plays")
     parser.add_argument("--n-opponents", type=int, choices=[2, 3], default=2, help="2v2: defenders to play against")
+    parser.add_argument("--max-touches", type=int, help="kicks and bumps a player gets before someone else must play the ball")
     parser.add_argument("--defenders", nargs="*", default=[],
                         help="trained model.pt files to play against, mixed with 10%% scripted and 10%% random play")
     parser.add_argument("--aim-drill", action="store_true",
@@ -86,7 +87,7 @@ def main(argv=None) -> None:
         share = [0.1, 0.1] + [0.8 / len(nets)] * len(nets)
         first = MixedOpponent([bot, RandomPlayer(args.seed), *nets], rng.choice(len(share), args.envs, p=share))
     mix = {z: w * (1 - args.pass_starts) for z, w in TRAIN_MIX.items()} | {"pass_on": args.pass_starts}
-    env = ScenarioEnv(args.envs, args.seed, team_size=args.team_size, n_opponents=args.n_opponents, opponent=first, reward_fn=reward_fn, mix=mix,
+    env = ScenarioEnv(args.envs, args.seed, team_size=args.team_size, n_opponents=args.n_opponents, max_touches=args.max_touches, opponent=first, reward_fn=reward_fn, mix=mix,
                       controlled=[0] if args.aim_drill else None)
     drill = None
     if args.aim_mix:
@@ -142,7 +143,7 @@ def main(argv=None) -> None:
 
         if r % 25 == 0 or r == total:
             us, them, _ = play(actor, bot, "kickoff", n_games=200, seed=90_000, team_size=args.team_size,
-                               n_opponents=args.n_opponents)
+                               n_opponents=args.n_opponents, max_touches=args.max_touches)
             row = {"round": r, "phase": "self-play" if selfplay else "scripted",
                    "train_scored": goals / max(games, 1), "train_conceded": conceded / max(games, 1),
                    "kickoff_vs_scripted": [us, them], "seconds": round(time.perf_counter() - start), **losses}

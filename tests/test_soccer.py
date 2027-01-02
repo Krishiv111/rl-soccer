@@ -423,3 +423,34 @@ def test_3d_page_holds_the_recorded_games(tmp_path):
     with pytest.raises(ValueError):  # games on different fields can't share a page
         other = make_env("empty_goal", n_envs=1, seed=0, field_length=14.0)
         save_3d(games + [{"name": "x", "episode": record_episode(other)}], tmp_path / "bad.html")
+
+
+def test_touch_limit_by_hand():
+    from envs.soccer import SoccerConfig, SoccerEnv, encode_action
+    env = SoccerEnv(SoccerConfig(n_team0=2, n_team1=1, max_touches=2), 1, 0)
+    env.reset()
+    idle, kick = encode_action(0, 1, 0), encode_action(0, 1, 1)
+
+    def put(who, gap=0.55):  # ball in front of this player, everyone else far away
+        env.pos[0] = [[-4, 2], [-4, -2], [4, 0]]
+        env.vel[0], env.heading[0] = 0, 0
+        env.ball_pos[0], env.ball_vel[0] = env.pos[0, who] + [gap, 0], 0
+        return env.observe()[0, who, 10]
+
+    def do(who, action=kick):
+        acts = np.full((1, 3), idle)
+        acts[0, who] = action
+        return env.step(acts)[-1]
+
+    bump = lambda who: put(who, 0.4) is not None and do(who, idle)["touched"][0, who]
+    assert put(0) == 1.0 and do(0)["kicked"][0, 0]
+    assert put(0) == 0.5 and bump(0)                    # a bump costs a touch too
+    assert put(0) == 0.0 and not do(0)["kicked"][0, 0]  # used up: no kick,
+    assert not bump(0)                                  # and the ball rolls through
+    assert bump(2) and put(0) == 0.0                    # an opponent's bump gives nothing back
+    put(2), do(2)
+    assert put(0) == 1.0                                # its kick does
+    do(0), put(0), do(0)
+    assert put(0) == 0.0 and bump(1) and put(0) == 1.0  # and so does any touch by a teammate
+    do(0), env.reset()
+    assert put(0) == 1.0                                # a new game starts fresh

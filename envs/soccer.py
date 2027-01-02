@@ -20,6 +20,10 @@ Each step (dt seconds of game time)
    player_radius + ball_radius + kick_reach) and within `kick_cone` of its heading sets
    the ball's velocity to the kick speed along its new heading. If several players
    kick at once, the one closest to the ball wins. A kick out of reach does nothing.
+   With `max_touches` set, a player that has used that many touches (every step it kicks
+   or bumps the ball is one) can't kick, and the ball rolls through it, until a teammate
+   touches the ball or an opponent kicks it. An opponent's bump isn't enough, or players
+   would bounce the ball off defenders to get their touches back.
 4. Friction slows the ball (exponential drag plus a constant rolling friction), then it
    moves. It bounces off players' bodies and off the walls. When its centre crosses a
    goal line inside the opening, the attacking team of that goal scores and the
@@ -56,9 +60,10 @@ themselves attacking +x and the same policy can play either side.
     4-5    own_pos       own position, team frame                             / (L/2, W/2)
     6-7    ball_pos      ball position relative to self, ego frame            / L
     8-9    ball_vel      ball velocity minus own velocity, ego frame          / hardest kick speed
-    10     can_kick      1 if a kick now would touch the ball, else 0
+    10     can_kick      1 if a kick now would touch the ball, else 0*
     11-12  attack_goal   centre of the goal this agent attacks, relative, ego / L
     13-14  defend_goal   centre of the goal this agent defends, relative, ego / L
+    * with max_touches set: the share of its touches still left, when in reach.
     then 5 floats per teammate slot, then 5 per opponent slot, in player order:
            present (1 or 0), relative position (ego, / L), velocity relative to
            self (ego, / player_speed). Empty slots are all zeros.
@@ -177,6 +182,7 @@ class SoccerConfig:
     ball_rolling_friction: float = 0.3   # constant slowdown, units/s^2
     wall_restitution: float = 0.6        # ball speed kept off a wall (normal part)
     player_restitution: float = 0.4      # ball bouncing off a player's body
+    max_touches: int | None = None       # kicks and bumps a player gets before someone else must play; None = no limit
     # episodes; spawn boxes are fractions of (L/2, W/2) in world coordinates, and
     # team 1 uses team 0's box mirrored through the centre
     max_steps: int = 400
@@ -200,6 +206,8 @@ class SoccerConfig:
             raise ValueError(f"kick_speeds needs {N_KICKS - 1} positive speeds")
         if self.max_steps < 1:
             raise ValueError("max_steps must be >= 1")
+        if self.max_touches is not None and self.max_touches < 1:
+            raise ValueError("max_touches must be >= 1, or None for no limit")
         if self.symmetric_kickoff and self.n_team0 != self.n_team1:
             raise ValueError("symmetric_kickoff needs teams of equal size")
 
@@ -362,6 +370,7 @@ class SoccerEnv:
         self.ball_vel = np.zeros((B, 2))
         self.t = np.zeros(B, dtype=np.int64)
         self.last_touch = np.full(B, -1, dtype=np.int64)
+        self.used = np.zeros((B, P), dtype=np.int64)  # touches used since someone else played the ball
         self._over = np.ones(B, dtype=bool)  # games that need a reset before stepping
         self._rngs = _game_rngs(seed, B)
 
@@ -380,6 +389,7 @@ class SoccerEnv:
             self._kickoff(g)
         self.t[mask] = 0
         self.last_touch[mask] = -1
+        self.used[mask] = 0
         self._over[mask] = False
 
     def _kickoff(self, g: int) -> None:
@@ -504,6 +514,8 @@ class SoccerEnv:
         d = ball[:, None, :] - pos
         dist = np.sqrt((d * d).sum(-1))
         can = (dist <= self._reach) & (d[..., 0] * c + d[..., 1] * s >= self._cos_cone * dist)
+        may_touch = self._touches_left() > 0
+        can &= may_touch
         kspeed = self._kick_of[act]
         wants = kspeed > 0
         valid = wants & can
@@ -525,7 +537,7 @@ class SoccerEnv:
         d = ball[:, None, :] - pos
         dist = np.sqrt((d * d).sum(-1))
         overlap = r_p + r_b - dist
-        contact = overlap > 0
+        contact = (overlap > 0) & may_touch
         if contact.any():
             safe = np.where(dist > 1e-9, dist, 1.0)
             n = d / safe[..., None]
@@ -535,6 +547,10 @@ class SoccerEnv:
             impulse = np.where(contact & (vn < 0), -(1.0 + cfg.player_restitution) * vn, 0.0)
             bvel += (impulse[..., None] * n).sum(1)
         touched = kicked | contact
+        mates = self.team[:, None] == self.team[None]
+        np.fill_diagonal(mates, False)
+        fresh = (touched[:, :, None] & mates).any(1) | (kicked[:, :, None] & (self.team[:, None] != self.team)).any(1)
+        self.used = np.where(fresh, 0, self.used) + touched
 
         # 5. walls and goals
         e = cfg.wall_restitution
@@ -585,6 +601,12 @@ class SoccerEnv:
             "wall_bounce": bounced, "prev_pos": prev_pos, "prev_ball_pos": prev_ball,
         }
 
+    def _touches_left(self) -> np.ndarray:
+        """(B, P): the share of each player's touches still left; all 1 without a limit."""
+        if self.cfg.max_touches is None:
+            return np.ones((self.n_envs, self.n_players))
+        return np.maximum(1 - self.used / self.cfg.max_touches, 0)
+
     # --------------------------------------------------------------- observations
     def observe(self, players=None) -> np.ndarray:
         """Ego-centric observations (B, len(players), obs_dim) float32 for the given
@@ -615,6 +637,8 @@ class SoccerEnv:
             1.0 / max(cfg.kick_speeds))
         bd = np.sqrt(bdx * bdx + bdy * bdy)
         out[..., 10] = (bd <= self._reach) & (bdx * c + bdy * s >= self._cos_cone * bd)
+        if cfg.max_touches is not None:
+            out[..., 10] *= self._touches_left()[:, pl]
         gx = sign * self._hl
         ego(11, gx - px, -py, inv_l)
         ego(13, -gx - px, -py, inv_l)

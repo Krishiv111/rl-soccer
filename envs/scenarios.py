@@ -28,11 +28,11 @@ TRAIN_MIX = {"our_box": 0.3, "midfield": 0.3, "their_box": 0.2, "kickoff": 0.2}
 
 class ScenarioEnv(SoccerEnv):
     """A SoccerEnv (1v1, or 2v2 with team_size=2) whose games start in zones drawn from `mix` (zone -> probability).
-    n_opponents can outnumber us (default: team_size).
+    n_opponents can outnumber us (default: team_size). max_touches: see SoccerConfig.
     `zone` holds each running game's zone, as an index into ZONES."""
 
     def __init__(self, n_envs: int, seed=0, *, mix: dict | None = None, team_size: int = 1,
-                 n_opponents: int | None = None,
+                 n_opponents: int | None = None, max_touches: int | None = None,
                  controlled=None, opponent=None, **kw) -> None:
         mix = TRAIN_MIX if mix is None else mix
         if set(mix) - set(ZONES) or abs(sum(mix.values()) - 1) > 1e-9:
@@ -40,7 +40,8 @@ class ScenarioEnv(SoccerEnv):
         self.weights = np.array([mix.get(z, 0.0) for z in ZONES])
         self.zone = np.zeros(n_envs, dtype=np.int64)
         cfg = replace(SoccerConfig(), **{**STAGES["1v1"], "n_team0": team_size,
-                                        "n_team1": n_opponents or team_size})
+                                        "n_team1": n_opponents or team_size,
+                                        "max_touches": max_touches})
         controlled = list(range(team_size)) if controlled is None else list(controlled)
         super().__init__(cfg, n_envs, seed, controlled=controlled, opponent=opponent, **kw)
 
