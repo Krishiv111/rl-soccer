@@ -129,3 +129,9 @@ def test_a_grown_network_plays_the_same_and_works_against_three():
     assert torch.allclose(big(torch.from_numpy(obs)).logits, small(torch.from_numpy(obs[..., cols])).logits)
     for _ in range(30):
         env.step(NetPlayer(small).act(env, [0, 1]))
+    two = ScenarioEnv(8, 0, team_size=2, opponent=NetPlayer(small))  # and the big one can play normal 2v2
+    two.reset()
+    torch.manual_seed(0)
+    a = NetPlayer(big).act(two, [0, 1])
+    torch.manual_seed(0)
+    assert (a == NetPlayer(small).act(two, [0, 1])).all()

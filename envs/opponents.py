@@ -22,7 +22,7 @@ def kept_columns(small: int, big: int) -> np.ndarray:
 
 class NetPlayer:
     """A trained (or half-trained) policy network playing any seat. In a game with more players
-    than it was trained with, it doesn't see the extra ones."""
+    than it was trained with, it doesn't see the extra ones; with fewer, it sees empty slots."""
 
     def __init__(self, actor) -> None:
         self.actor = actor
@@ -31,8 +31,12 @@ class NetPlayer:
     def act(self, env: SoccerEnv, players, games=slice(None)) -> np.ndarray:
         obs = env.observe(players)[games]
         size = self.actor.net[0].in_features
-        if size != obs.shape[-1]:
+        if size < obs.shape[-1]:
             obs = np.ascontiguousarray(obs[..., kept_columns(size, obs.shape[-1])])
+        elif size > obs.shape[-1]:  # fewer players than in training: leave their slots empty
+            full = np.zeros((*obs.shape[:-1], size), dtype=obs.dtype)
+            full[..., kept_columns(obs.shape[-1], size)] = obs
+            obs = full
         return self.actor(torch.from_numpy(obs)).sample().numpy()
 
 
