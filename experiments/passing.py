@@ -9,7 +9,9 @@ A pass by that rule can still be lucky. So `aim_check` asks whether kicks follow
 teammate: it freezes real moments where a player can kick, moves the teammate to a random
 spot, and plays on until the kick. "at teammate" is the share of kicks within 20 degrees of
 where the teammate really is, "at nobody" the same for a second random spot where nobody
-stands. Aiming on purpose makes the first clearly bigger than the second.
+stands. Aiming on purpose makes the first clearly bigger than the second. It looks at every
+kick, so a team that mostly dribbles can hide real passes in it; `replay_check` rewinds only
+the moments that became passes, and is the sharper test.
 """
 from __future__ import annotations
 
@@ -130,6 +132,77 @@ def aim_check(team, opponent, n_moments: int = 4000, seed: int = 61_000, max_wai
             "error": float(1.96 * np.sqrt((a * (1 - a) + b * (1 - b)) / n))}
 
 
+STATE = ("pos", "vel", "heading", "ball_pos", "ball_vel")
+
+
+def replay_check(team, opponent, n_passes: int = 300, copies: int = 10, rewind: int = 5, window: int = 10,
+                 zone: str = "pass_on", seed: int = 62_000, max_steps: int = 6000) -> dict:
+    """Rewind to `rewind` steps before real passes and play on, with the teammate left where it
+    was ("stays") and moved to a random spot ("moved"). Each is the share of replays where the
+    passer kicks within 20 degrees of the teammate's ORIGINAL spot. If the pass was meant for
+    the teammate, moving them away makes that kick rarer, so stays - moved is above zero.
+
+    Unlike aim_check this only looks at moments that led to a pass, so a team that also
+    dribbles with many small kicks can't hide its passes in them. The error is over passes.
+    """
+    rng = np.random.default_rng(seed)
+    tracker = PassTracker(500)
+
+    def follow(env, info):
+        tracker.update(env, info)
+        info["passed"] = tracker.passed
+        return sparse_goal_reward(env, info)
+
+    env = ScenarioEnv(500, seed, mix={zone: 1.0}, team_size=2, opponent=opponent, reward_fn=follow)
+    env.reset()
+    past, src, who, target = [], [], [], []
+    pending = {"g": np.zeros(500, bool), "p": np.zeros(500, int), "mate": np.zeros((500, 2))}
+    held = {k: getattr(env, k).copy() for k in STATE}
+    for _ in range(max_steps):
+        past.append({k: getattr(env, k).copy() for k in STATE} | {"t": env.t.copy()})
+        past = past[-rewind:]
+        *_, te, tr, info = env.step(team.act(env, [0, 1]))
+        g = np.flatnonzero((info["passed"] == 0) & pending["g"])
+        if len(g):
+            src.append({k: held[k][g].copy() for k in STATE})
+            who.append(pending["p"][g].copy())
+            target.append(pending["mate"][g].copy())
+        kicked = info["kicked"][:, :2].any(1) & ~(te | tr)
+        fresh = np.flatnonzero(kicked)
+        pending["g"][info["touched"].any(1) | te | tr] = False
+        fresh = fresh[past[0]["t"][fresh] + len(past) - 1 == past[-1]["t"][fresh]]  # same game at the rewind
+        for k in STATE:
+            held[k][fresh] = past[0][k][fresh]
+        p = info["kicked"][fresh, :2].argmax(1)
+        pending["g"][fresh], pending["p"][fresh] = True, p
+        pending["mate"][fresh] = info["prev_pos"][fresh, 1 - p]
+        if sum(map(len, who)) >= n_passes:
+            break
+    n = min(sum(map(len, who)), n_passes)
+    if n < 20:
+        return {"passes": n, "stays": float("nan"), "moved": float("nan"), "gap": float("nan"), "error": float("nan")}
+    src = {k: np.repeat(np.concatenate([m[k] for m in src])[:n], copies, 0) for k in STATE}
+    me, spot = np.repeat(np.concatenate(who)[:n], copies), np.repeat(np.concatenate(target)[:n], copies, 0)
+    rows, hits = np.arange(n * copies), []
+    for move in (False, True):
+        test = ScenarioEnv(len(rows), seed + 1, team_size=2, opponent=opponent)
+        test.reset()
+        _place(test, src, rows)
+        if move:
+            test.pos[rows, 1 - me], test.vel[rows, 1 - me] = _random_spots(test, test.pos[rows, me], rng), 0.0
+        hit, over = np.zeros(len(rows), bool), np.zeros(len(rows), bool)
+        for _ in range(window):
+            *_, te, tr, info = test.step(team.act(test, [0, 1]))
+            over |= te | tr
+            to = spot - info["prev_ball_pos"]
+            off = np.abs(_wrap(np.arctan2(to[:, 1], to[:, 0]) - test.heading[rows, me]))
+            hit |= info["kicked"][rows, me] & ~over & (off < AIM_CONE)
+        hits.append(hit.reshape(n, copies).mean(1))
+    gap = hits[0] - hits[1]
+    return {"passes": n, "stays": float(hits[0].mean()), "moved": float(hits[1].mean()), "gap": float(gap.mean()),
+            "error": float(1.96 * gap.std() / np.sqrt(n))}
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("models", type=Path, nargs="+")
@@ -141,13 +214,13 @@ def main(argv=None) -> None:
     opponent = {"scripted": ScriptedPlayer(), "still": StandStill()}[args.opponent]
     teams = {p.parent.name: NetPlayer(load_actor(p)) for p in args.models}
     teams.update({"scripted pair": ScriptedPlayer(), "random pair": RandomPlayer(1), "always passes": Passer()})
-    print(f"{'team':<15}{'passes/game':>12}{'completed':>10}{'scored':>8}{'from a pass':>12}"
-          f"{'at teammate':>13}{'at nobody':>10}{'gap':>14}")
+    print(f"{'team':<15}{'passes/game':>12}{'completed':>10}{'scored':>8}{'from a pass':>12}{'aim gap':>16}"
+          f"{'stays':>8}{'moved':>7}{'replay gap':>16}{'passes':>8}")
     for name, team in teams.items():
-        r, aim = count_passes(team, opponent, args.games), aim_check(team, opponent)
+        r, aim, rp = count_passes(team, opponent, args.games), aim_check(team, opponent), replay_check(team, opponent)
         print(f"{name:<15}{r['passes_per_game']:>12.3f}{r['completed']:>10.1%}{r['scored']:>8.0%}"
-              f"{r['goals_from_a_pass']:>12.1%}{aim['at_mate']:>13.1%}{aim['at_nobody']:>10.1%}"
-              f"{aim['gap']:>+8.1%} ±{aim['error']:.1%}", flush=True)
+              f"{r['goals_from_a_pass']:>12.1%}{aim['gap']:>+9.1%} ±{aim['error']:>5.1%}"
+              f"{rp['stays']:>8.0%}{rp['moved']:>7.0%}{rp['gap']:>+9.1%} ±{rp['error']:>5.1%}{rp['passes']:>8}", flush=True)
 
 
 if __name__ == "__main__":

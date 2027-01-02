@@ -98,3 +98,12 @@ def test_pass_rewards_by_hand():
     assert drive(PassReward(solo=0.25), broken)[-1] == [0.25, 0.25, -1, -1], "an opponent touch ends the move"
     twice = [(0, 0, 0.0, -1), (1, 1, 2.0, -1), (0, 0, 4.0, -1)]
     assert [r[0] for r in drive(PassReward(bonus=0.3), twice)] == [0, 0.3, 0], "only the first pass pays"
+
+
+def test_replay_check_tells_a_real_passer_from_players_who_ignore_their_teammate():
+    from experiments.passing import Passer, replay_check
+
+    passer = replay_check(Passer(), ScriptedPlayer(), n_passes=100)
+    assert passer["gap"] > 0.4, passer
+    ignores = replay_check(ScriptedPlayer(), ScriptedPlayer(), n_passes=100)
+    assert ignores["passes"] < 20 or abs(ignores["gap"]) < ignores["error"] + 0.03, ignores
