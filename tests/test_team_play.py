@@ -26,7 +26,7 @@ def test_team_reward_is_shared_and_individual_goes_to_the_scorer():
     assert individual_reward(ENV, info(-1, 1)).tolist() == [[0, 0, 0, 0]]
 
 
-@pytest.mark.parametrize("zone", ZONES)
+@pytest.mark.parametrize("zone", ZONES)  # includes pass_on
 def test_2v2_starts_have_no_overlaps(zone):
     env = ScenarioEnv(200, seed=0, mix={zone: 1.0}, team_size=2, opponent=ScriptedPlayer())
     obs = env.reset()
@@ -63,9 +63,38 @@ def test_aim_check_tells_a_real_passer_from_players_who_ignore_their_teammate():
 
 
 def test_is_shot():
-    from experiments.passing import is_shot
+    from envs.passes import is_shot
 
     env = ScenarioEnv(3, seed=0, team_size=2, opponent=ScriptedPlayer())
     ball = np.zeros((3, 2))
     straight, backwards, wide = [1.0, 0.0], [-1.0, 0.0], [1.0, 1.0]
     assert is_shot(env, ball, np.array([straight, backwards, wide])).tolist() == [True, False, False]
+
+
+def drive(reward_fn, script):
+    """Feed hand-written touches through a reward on one fake 2v2 game. Each step is
+    (kicker or None, toucher or None, ball x before the step, scoring team). Headings face sideways."""
+    env = SimpleNamespace(n_envs=1, n_players=4, team=ENV.team, team_sign=np.array([1.0, 1.0, -1.0, -1.0]),
+                          t=np.array([0]), heading=np.full((1, 4), np.pi / 2), _hl=6.0, _ghw=1.25)
+    last, out = -1, []
+    for kicker, toucher, x, scored in script:
+        env.t = env.t + 1
+        last = last if toucher is None else toucher
+        info = {"touched": np.array([[toucher == p for p in range(4)]]), "kicked": np.array([[kicker == p for p in range(4)]]),
+                "last_touch": np.array([last]), "prev_ball_pos": np.array([[x, 0.0]]),
+                "wall_bounce": np.array([False]), "scoring_team": np.array([scored])}
+        out.append(reward_fn(env, info)[0].tolist())
+    return out
+
+
+def test_pass_rewards_by_hand():
+    from envs.passes import AssistReward, FirstPassReward
+
+    good = [(0, 0, 0.0, -1), (None, None, 1.0, -1), (1, 1, 2.0, -1), (None, None, 3.0, 0)]
+    bump = [(0, 0, 0.0, -1), (1, 1, 0.5, -1), (None, None, 3.0, 0)]
+    broken = [(0, 0, 0.0, -1), (1, 1, 2.0, -1), (None, 2, 3.0, -1), (None, None, 3.0, 0)]
+    assert drive(AssistReward(0.25), good)[-1] == [1, 1, -1, -1]
+    assert drive(AssistReward(0.25), bump)[-1] == [0.25, 0.25, -1, -1]
+    assert drive(AssistReward(0.25), broken)[-1] == [0.25, 0.25, -1, -1], "an opponent touch ends the move"
+    twice = [(0, 0, 0.0, -1), (1, 1, 2.0, -1), (0, 0, 4.0, -1)]
+    assert [r[0] for r in drive(FirstPassReward(0.3), twice)] == [0, 0.3, 0], "only the first pass pays"

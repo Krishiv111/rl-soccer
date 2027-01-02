@@ -30,7 +30,7 @@ def test_same_seed_gives_the_same_starts_and_the_mix_is_followed():
     a, b = (ScenarioEnv(1000, seed=3, opponent=ScriptedPlayer()) for _ in range(2))
     a.reset(), b.reset()
     np.testing.assert_array_equal(a.pos, b.pos)
-    np.testing.assert_allclose(np.bincount(a.zone, minlength=4) / 1000, [0.3, 0.3, 0.2, 0.2], atol=0.05)
+    np.testing.assert_allclose(np.bincount(a.zone, minlength=5) / 1000, [0.3, 0.3, 0.2, 0.2, 0.0], atol=0.05)
 
 
 def test_mixed_opponent_sends_each_game_to_its_own_opponent():

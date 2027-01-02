@@ -21,7 +21,8 @@ import numpy as np
 import torch
 
 from envs.opponents import MixedOpponent, NetPlayer, RandomPlayer
-from envs.scenarios import REWARDS, ScenarioEnv
+from envs.passes import AssistReward, FirstPassReward
+from envs.scenarios import REWARDS, TRAIN_MIX, ScenarioEnv
 from envs.scripted import ScriptedPlayer
 from envs.soccer import N_ACTIONS
 from experiments.common import ROOT, git_state
@@ -36,7 +37,8 @@ def main(argv=None) -> None:
     parser.add_argument("--name", required=True)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--team-size", type=int, choices=[1, 2], default=1)
-    parser.add_argument("--reward", choices=sorted(REWARDS), default="team")
+    parser.add_argument("--reward", choices=[*sorted(REWARDS), "assist", "first_pass"], default="team")
+    parser.add_argument("--pass-starts", type=float, default=0.0, help="share of 2v2 games that start with a pass on")
     parser.add_argument("--script-rounds", type=int, default=600)
     parser.add_argument("--selfplay-rounds", type=int, default=600)
     parser.add_argument("--envs", type=int, default=256)
@@ -57,7 +59,9 @@ def main(argv=None) -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     bot = ScriptedPlayer()
-    env = ScenarioEnv(args.envs, args.seed, team_size=args.team_size, opponent=bot, reward_fn=REWARDS[args.reward])
+    reward_fn = {**REWARDS, "assist": AssistReward(), "first_pass": FirstPassReward()}[args.reward]
+    mix = {z: w * (1 - args.pass_starts) for z, w in TRAIN_MIX.items()} | {"pass_on": args.pass_starts}
+    env = ScenarioEnv(args.envs, args.seed, team_size=args.team_size, opponent=bot, reward_fn=reward_fn, mix=mix)
     actor, critic = Actor(env.obs_dim, N_ACTIONS, args.hidden), Critic(env.obs_dim, args.hidden)
     if args.resume:
         saved = torch.load(args.resume)

@@ -2,11 +2,7 @@
 
     uv run python -m experiments.passing results/2v2/team_s0/model.pt
 
-A pass: a player kicks the ball and the next player to touch it is their teammate, when
-    - the ball travelled at least 1 unit (closer than that is a bump),
-    - it didn't bounce off a wall on the way (that could be luck), and
-    - the kick wasn't heading into the goal they attack (that's a shot, and a rebound).
-An opponent's touch in between always breaks it. An assisted goal comes after a pass with
+What counts as a pass is defined in envs/passes.py. An assisted goal comes after a pass with
 no opponent touch in between.
 
 A pass by that rule can still be lucky. So `aim_check` asks whether kicks follow the
@@ -23,21 +19,14 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from envs.passes import PassTracker
 from envs.opponents import NetPlayer, RandomPlayer
 from envs.scenarios import ScenarioEnv
 from envs.scripted import ScriptedPlayer
-from envs.soccer import FORWARD, MEDIUM, N_KICKS, N_TURNS, NO_KICK, STAY, TURN_LEFT, TURN_NONE, TURN_RIGHT, _wrap
+from envs.soccer import FORWARD, MEDIUM, N_KICKS, N_TURNS, NO_KICK, STAY, TURN_LEFT, TURN_NONE, TURN_RIGHT, _wrap, sparse_goal_reward
 from experiments.report_card import load_actor
 
-MIN_TRAVEL = 1.0
 AIM_CONE = np.deg2rad(20)
-
-
-def is_shot(env, ball, direction) -> np.ndarray:
-    """Is the ball, moving in `direction` (B, 2) from `ball` (B, 2), headed into the goal team 0 attacks?"""
-    dx, dy = direction[:, 0], direction[:, 1]
-    y = ball[:, 1] + (env._hl - ball[:, 0]) / np.where(dx > 1e-9, dx, 1.0) * dy
-    return (dx > 1e-9) & (np.abs(y) < env._ghw)
 
 
 class Passer:
@@ -57,41 +46,28 @@ class Passer:
 
 def count_passes(team, opponent, n_games: int = 1000, seed: int = 60_000, zone: str = "kickoff") -> dict:
     """Play one game per seed with `team` (anything with act) as team 0; per-game numbers."""
-    env = ScenarioEnv(n_games, seed, mix={zone: 1.0}, team_size=2, opponent=opponent)
+    tracker = PassTracker(n_games)
+
+    def follow(env, info):  # the reward hook runs before finished games restart
+        tracker.update(env, info)
+        info.update(passed=tracker.passed, lost=tracker.lost, buildup=tracker.buildup)
+        return sparse_goal_reward(env, info)
+
+    env = ScenarioEnv(n_games, seed, mix={zone: 1.0}, team_size=2, opponent=opponent, reward_fn=follow)
     env.reset()
-    kicker = np.full(n_games, -1)           # who kicked last, if nobody has touched it since
-    spot = np.zeros((n_games, 2))           # where from
-    spoiled = np.zeros(n_games, bool)       # the kick was a shot, or the ball hit a wall since
-    assisted = np.zeros(n_games, bool)      # our side has completed a pass since the last opponent touch
-    over, passes, lost = np.zeros(n_games, bool), np.zeros(n_games), np.zeros(n_games)
-    goals = np.zeros(n_games, bool)
-    assists = np.zeros(n_games, bool)
+    over = np.zeros(n_games, bool)
+    passes = lost = goals = assists = 0
     while not over.all():
         _, _, terminated, truncated, info = env.step(team.act(env, [0, 1]))
         live = ~over
-        # ball position before the kick that starts a pass; the toucher is this step's last_touch
-        touched = info["touched"].any(1) & live
-        who = info["last_touch"]
-        travelled = np.linalg.norm(info["prev_ball_pos"] - spot, axis=1) >= MIN_TRAVEL
-        moved_on = touched & (kicker >= 0) & (who != kicker)
-        done_pass = moved_on & travelled & ~spoiled & (kicker < 2) & (who < 2)
-        passes += done_pass
-        lost += moved_on & (kicker < 2) & (who >= 2)
-        assisted = np.where(done_pass, True, np.where(touched & (who >= 2), False, assisted))
-        kicked = info["kicked"].any(1) & live
-        kicker = np.where(kicked, info["kicked"].argmax(1), np.where(touched, -1, kicker))
-        spot = np.where(kicked[:, None], info["prev_ball_pos"], spot)
-        h = env.heading[np.arange(n_games), np.maximum(kicker, 0)]
-        shot = is_shot(env, spot, np.stack([np.cos(h), np.sin(h)], 1))
-        spoiled = np.where(kicked, shot, spoiled | info["wall_bounce"])
-        scored = (info["scoring_team"] == 0) & live
-        goals |= scored
-        assists |= scored & assisted
+        passes += int((live & (info["passed"] == 0)).sum())
+        lost += int((live & (info["lost"] == 0)).sum())
+        scored = live & (info["scoring_team"] == 0)
+        goals += int(scored.sum())
+        assists += int((scored & (info["buildup"] == 0)).sum())
         over |= terminated | truncated
-        reset = terminated | truncated
-        kicker[reset], assisted[reset] = -1, False
-    return {"passes_per_game": float(passes.mean()), "completed": float(passes.sum() / max(passes.sum() + lost.sum(), 1)),
-            "scored": float(goals.mean()), "goals_from_a_pass": float(assists.sum() / max(goals.sum(), 1))}
+    return {"passes_per_game": passes / n_games, "completed": passes / max(passes + lost, 1),
+            "scored": goals / n_games, "goals_from_a_pass": assists / max(goals, 1)}
 
 
 def _place(env, src: dict, rows: np.ndarray) -> None:

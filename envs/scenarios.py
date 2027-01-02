@@ -9,6 +9,10 @@ feet in half the games; in the other half the ball is loose.
     kickoff     the normal start
 
 In 2v2 the ball is always loose, and all four players start at random spots around it.
+One more zone is for 2v2 only:
+
+    pass_on     we have the ball at our feet, an opponent blocks the way to goal, and the
+                teammate is open further up the field
 """
 from __future__ import annotations
 
@@ -18,7 +22,7 @@ import numpy as np
 
 from envs.soccer import STAGES, SoccerConfig, SoccerEnv, sparse_goal_reward
 
-ZONES = ("our_box", "midfield", "their_box", "kickoff")
+ZONES = ("our_box", "midfield", "their_box", "kickoff", "pass_on")
 TRAIN_MIX = {"our_box": 0.3, "midfield": 0.3, "their_box": 0.2, "kickoff": 0.2}
 
 
@@ -43,6 +47,8 @@ class ScenarioEnv(SoccerEnv):
         self.zone[g] = ZONES.index(zone)
         if zone == "kickoff":
             return super()._kickoff(g)
+        if zone == "pass_on":
+            return self._pass_start(g, rng)
         if self.cfg.n_team0 > 1:
             return self._team_start(g, zone, rng)
         cfg = self.cfg
@@ -94,6 +100,37 @@ class ScenarioEnv(SoccerEnv):
         else:
             raise RuntimeError(f"could not place a {zone} start")
         self.pos[g], self.heading[g] = pos, rng.uniform(-np.pi, np.pi, size=P)
+        self.vel[g], self.ball_pos[g], self.ball_vel[g] = 0.0, ball, 0.0
+
+    def _pass_start(self, g: int, rng) -> None:
+        if self.cfg.n_team0 != 2:
+            raise ValueError("pass_on needs team_size=2")
+        cfg = self.cfg
+        lim = np.array([self._px, self._py])
+        for _ in range(5000):
+            ball = np.array([rng.uniform(-2.0, 2.5), rng.uniform(-2.5, 2.5)])
+            goal = np.array([self._hl, 0.0]) - ball
+            goal /= np.linalg.norm(goal)
+            a = rng.uniform(0.4, 1.3) * rng.choice([-1, 1]) + np.arctan2(goal[1], goal[0])
+            to_mate = np.array([np.cos(a), np.sin(a)])
+            mate = ball + rng.uniform(2.0, 4.0) * to_mate
+            passer = ball - 0.6 * to_mate
+            blocker = ball + rng.uniform(0.9, 1.8) * goal
+            other = ball + rng.uniform(-4, 4, 2)
+            pos = np.stack([passer, mate, blocker, other])
+            t = np.clip((other - ball) @ to_mate, 0, 4)  # keep the passing lane open
+            lane = np.linalg.norm(other - ball - t * to_mate)
+            pairs = np.linalg.norm(pos[:, None] - pos[None], axis=-1)[np.triu_indices(4, 1)]
+            if (pairs.min() >= 2 * cfg.player_radius + 0.1 and lane > 1.2 and np.linalg.norm(other - mate) > 1.5
+                    and np.linalg.norm(other - ball) > 1.5
+                    and (np.abs(pos) <= lim).all() and (np.abs(pos).sum(1) <= self._pc).all()):
+                break
+        else:
+            raise RuntimeError("could not place a pass_on start")
+        order = rng.permutation(2)  # either teammate can be the one with the ball
+        self.pos[g, order], self.pos[g, 2:] = pos[:2], pos[2:]
+        self.heading[g] = rng.uniform(-np.pi, np.pi, 4)
+        self.heading[g, order[0]] = (a + rng.uniform(-0.8, 0.8) + np.pi) % (2 * np.pi) - np.pi
         self.vel[g], self.ball_pos[g], self.ball_vel[g] = 0.0, ball, 0.0
 
 

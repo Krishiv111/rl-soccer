@@ -50,7 +50,7 @@ def report(path, unseen=(), n_games: int = 1000, seed: int = 50_000) -> dict:
         opponents[f"agent {Path(other).parent.name} (unseen)"] = NetPlayer(load_actor(other))
     card = {}
     for name, opponent in opponents.items():
-        card[name] = {zone: play(actor, opponent, zone, n_games, seed, team_size) for zone in ZONES}
+        card[name] = {zone: play(actor, opponent, zone, n_games, seed, team_size) for zone in ZONES if zone != "pass_on"}
         print(f"\nvs {name}\n{'':<12}{'we score':>9}{'they score':>12}{'nobody':>8}")
         for zone, (us, them, nobody) in card[name].items():
             print(f"{zone:<12}{us:>9.1%}{them:>12.1%}{nobody:>8.1%}")
