@@ -28,6 +28,7 @@ GAE, PPO, then self-play.
 - [x] 2v2: shared team reward vs individual reward (3 seeds each; both beat the scripted pair, neither learned to pass)
 - [x] Aimed passing: a drill with a still teammate teaches it (3 seeds), but it doesn't carry over to games from kickoff
 - [x] Outnumbered, 2 against 3 trained defenders, goals-only reward (3 seeds, plus 3 against 2 defenders): wins against three defenders from a training run they never met rose from 11-13% to 48-82%, by dribbling. No aimed passing, and the aiming from the drill was mostly forgotten
+- [x] Touch limit: two kicks or bumps, then someone else must play the ball (3 seeds, plus 3 without the limit; goals-only reward). Still no aimed passing. Both groups win 90-93% against the scripted pair; with the limit, about 90% of kicks are hard ones and most goals come from winning the ball off an opponent and shooting
 - [ ] Teamwork metrics, exploiters and held-out evaluation
 - [ ] Replay viewer and write-up
 
