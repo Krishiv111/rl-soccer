@@ -16,6 +16,7 @@ import argparse
 import copy
 import json
 import time
+from dataclasses import replace
 
 import numpy as np
 import torch
@@ -42,6 +43,8 @@ def main(argv=None) -> None:
     parser.add_argument("--pass-bonus", type=float, default=0.0, help="2v2: paid for a team's first pass of each game")
     parser.add_argument("--first-opponent", choices=["scripted", "random", "still"], default="scripted",
                         help="who phase 1 plays")
+    parser.add_argument("--aim-drill", action="store_true",
+                        help="2v2: control one player; the teammate and opponents stand still, games last 40 steps")
     parser.add_argument("--pass-starts", type=float, default=0.0, help="share of 2v2 games that start with a pass on")
     parser.add_argument("--script-rounds", type=int, default=600)
     parser.add_argument("--selfplay-rounds", type=int, default=600)
@@ -54,6 +57,8 @@ def main(argv=None) -> None:
     parser.add_argument("--resume", help="a model.pt to carry on from")
     parser.add_argument("--random-share", type=float, default=0.0,
                         help="share of self-play games against a random player")
+    parser.add_argument("--aim-mix", type=int, default=0,
+                        help="2v2: also play this many aim-drill games every round, so aiming isn't forgotten")
     args = parser.parse_args(argv)
 
     torch.manual_seed(args.seed)
@@ -70,7 +75,16 @@ def main(argv=None) -> None:
         reward_fn = PassReward(args.solo_goal, args.pass_bonus)
     first = {"scripted": bot, "random": RandomPlayer(args.seed), "still": StandStill()}[args.first_opponent]
     mix = {z: w * (1 - args.pass_starts) for z, w in TRAIN_MIX.items()} | {"pass_on": args.pass_starts}
-    env = ScenarioEnv(args.envs, args.seed, team_size=args.team_size, opponent=first, reward_fn=reward_fn, mix=mix)
+    env = ScenarioEnv(args.envs, args.seed, team_size=args.team_size, opponent=first, reward_fn=reward_fn, mix=mix,
+                      controlled=[0] if args.aim_drill else None)
+    drill = None
+    if args.aim_mix:
+        drill = ScenarioEnv(args.aim_mix, args.seed + 1000, team_size=2, controlled=[0], opponent=StandStill(),
+                            reward_fn=PassReward(solo=0.0, bonus=1.0), mix={"pass_on": 1.0})
+        drill.cfg = replace(drill.cfg, max_steps=40)
+        drill_obs = drill.reset()
+    if args.aim_drill:
+        env.cfg = replace(env.cfg, max_steps=40)
     actor, critic = Actor(env.obs_dim, N_ACTIONS, args.hidden), Critic(env.obs_dim, args.hidden)
     if args.resume:
         saved = torch.load(args.resume)
@@ -106,6 +120,9 @@ def main(argv=None) -> None:
         for g in optimizer.param_groups:  # smaller steps toward the end
             g["lr"] = args.lr * (1 - 0.8 * r / total)
         batch, obs, stats = collect(env, obs, actor, critic, args.steps, gamma=args.gamma)
+        if drill is not None:
+            extra, drill_obs, _ = collect(drill, drill_obs, actor, critic, args.steps, gamma=args.gamma)
+            batch = {k: torch.cat([batch[k], extra[k]]) for k in batch}
         losses = ppo_update(actor, critic, optimizer, **batch, minibatch_size=2048, entropy_coef=args.entropy)
         goals, conceded, games = goals + stats["goals"], conceded + stats["conceded"], games + stats["games"]
 

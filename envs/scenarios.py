@@ -127,7 +127,8 @@ class ScenarioEnv(SoccerEnv):
                 break
         else:
             raise RuntimeError("could not place a pass_on start")
-        order = rng.permutation(2)  # either teammate can be the one with the ball
+        # either teammate can have the ball, unless we only control one: then it's always that one
+        order = rng.permutation(2) if len(self.controlled) == 2 else np.array([0, 1])
         self.pos[g, order], self.pos[g, 2:] = pos[:2], pos[2:]
         self.heading[g] = rng.uniform(-np.pi, np.pi, 4)
         self.vel[g], self.ball_pos[g], self.ball_vel[g] = 0.0, ball, 0.0

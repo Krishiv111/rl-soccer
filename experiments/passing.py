@@ -141,6 +141,9 @@ def replay_check(team, opponent, n_passes: int = 300, copies: int = 10, rewind: 
     was ("stays") and moved to a random spot ("moved"). Each is the share of replays where the
     passer kicks within 20 degrees of the teammate's ORIGINAL spot. If the pass was meant for
     the teammate, moving them away makes that kick rarer, so stays - moved is above zero.
+    `follow` is the other half: how much more often the passer kicks toward the NEW spot when
+    the teammate is there than when it isn't. Without it, a gap could just mean the moved
+    teammate got to the ball first and the passer never kicked.
 
     Unlike aim_check this only looks at moments that led to a pass, so a team that also
     dribbles with many small kicks can't hide its passes in them. The error is over passes.
@@ -180,27 +183,34 @@ def replay_check(team, opponent, n_passes: int = 300, copies: int = 10, rewind: 
             break
     n = min(sum(map(len, who)), n_passes)
     if n < 20:
-        return {"passes": n, "stays": float("nan"), "moved": float("nan"), "gap": float("nan"), "error": float("nan")}
+        return {"passes": n, "stays": float("nan"), "moved": float("nan"), "gap": float("nan"), "error": float("nan"),
+                "follow": float("nan"), "follow_error": float("nan")}
     src = {k: np.repeat(np.concatenate([m[k] for m in src])[:n], copies, 0) for k in STATE}
     me, spot = np.repeat(np.concatenate(who)[:n], copies), np.repeat(np.concatenate(target)[:n], copies, 0)
-    rows, hits = np.arange(n * copies), []
-    for move in (False, True):
+    rows, hits, hits_new = np.arange(n * copies), [], []
+    new_spot = None
+    for move in (True, False):
         test = ScenarioEnv(len(rows), seed + 1, team_size=2, opponent=opponent)
         test.reset()
         _place(test, src, rows)
         if move:
-            test.pos[rows, 1 - me], test.vel[rows, 1 - me] = _random_spots(test, test.pos[rows, me], rng), 0.0
-        hit, over = np.zeros(len(rows), bool), np.zeros(len(rows), bool)
+            new_spot = _random_spots(test, test.pos[rows, me], rng)
+            test.pos[rows, 1 - me], test.vel[rows, 1 - me] = new_spot, 0.0
+        hit, hit_new, over = (np.zeros(len(rows), bool) for _ in range(3))
         for _ in range(window):
             *_, te, tr, info = test.step(team.act(test, [0, 1]))
             over |= te | tr
-            to = spot - info["prev_ball_pos"]
-            off = np.abs(_wrap(np.arctan2(to[:, 1], to[:, 0]) - test.heading[rows, me]))
-            hit |= info["kicked"][rows, me] & ~over & (off < AIM_CONE)
-        hits.append(hit.reshape(n, copies).mean(1))
+            for place, h in ((spot, hit), (new_spot, hit_new)):
+                to = place - info["prev_ball_pos"]
+                off = np.abs(_wrap(np.arctan2(to[:, 1], to[:, 0]) - test.heading[rows, me]))
+                h |= info["kicked"][rows, me] & ~over & (off < AIM_CONE)
+        hits.insert(0, hit.reshape(n, copies).mean(1))
+        hits_new.insert(0, hit_new.reshape(n, copies).mean(1))
     gap = hits[0] - hits[1]
+    follow_gap = hits_new[1] - hits_new[0]
     return {"passes": n, "stays": float(hits[0].mean()), "moved": float(hits[1].mean()), "gap": float(gap.mean()),
-            "error": float(1.96 * gap.std() / np.sqrt(n))}
+            "error": float(1.96 * gap.std() / np.sqrt(n)), "follow": float(follow_gap.mean()),
+            "follow_error": float(1.96 * follow_gap.std() / np.sqrt(n))}
 
 
 def main(argv=None) -> None:
@@ -215,12 +225,12 @@ def main(argv=None) -> None:
     teams = {p.parent.name: NetPlayer(load_actor(p)) for p in args.models}
     teams.update({"scripted pair": ScriptedPlayer(), "random pair": RandomPlayer(1), "always passes": Passer()})
     print(f"{'team':<15}{'passes/game':>12}{'completed':>10}{'scored':>8}{'from a pass':>12}{'aim gap':>16}"
-          f"{'stays':>8}{'moved':>7}{'replay gap':>16}{'passes':>8}")
+          f"{'stays':>8}{'moved':>7}{'replay gap':>16}{'follows':>16}{'passes':>8}")
     for name, team in teams.items():
         r, aim, rp = count_passes(team, opponent, args.games), aim_check(team, opponent), replay_check(team, opponent)
         print(f"{name:<15}{r['passes_per_game']:>12.3f}{r['completed']:>10.1%}{r['scored']:>8.0%}"
               f"{r['goals_from_a_pass']:>12.1%}{aim['gap']:>+9.1%} ±{aim['error']:>5.1%}"
-              f"{rp['stays']:>8.0%}{rp['moved']:>7.0%}{rp['gap']:>+9.1%} ±{rp['error']:>5.1%}{rp['passes']:>8}", flush=True)
+              f"{rp['stays']:>8.0%}{rp['moved']:>7.0%}{rp['gap']:>+9.1%} ±{rp['error']:>5.1%}{rp['follow']:>+9.1%} ±{rp['follow_error']:>5.1%}{rp['passes']:>8}", flush=True)
 
 
 if __name__ == "__main__":
